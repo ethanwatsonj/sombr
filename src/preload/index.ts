@@ -56,6 +56,7 @@ const api = {
     name: string
     type?: EntityType | null
     description?: string
+    links?: EntityLink[]
   }): Promise<EntitiesStore> => ipcRenderer.invoke('entities:create', payload),
   entitiesUpdate: (payload: {
     id: string

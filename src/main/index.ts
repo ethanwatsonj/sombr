@@ -3,6 +3,7 @@ import {
   BrowserWindow,
   BrowserView,
   ipcMain,
+  Menu,
   shell
 } from 'electron'
 import { join } from 'path'
@@ -10,6 +11,12 @@ import { readFile, writeFile, mkdir } from 'fs/promises'
 import { existsSync } from 'fs'
 import { Readability } from '@mozilla/readability'
 import { parseHTML } from 'linkedom'
+
+// Product name for macOS menu bar / dock (must run before ready in most cases).
+app.setName('Sombr')
+if (process.platform === 'darwin') {
+  process.title = 'Sombr'
+}
 
 export type NoteKind = 'user' | 'clip' | 'agent'
 
@@ -52,7 +59,7 @@ interface EntitiesStore {
 const NOTES_FILE = 'notes-thread.json'
 const ENTITIES_FILE = 'entities.json'
 const DEFAULT_URL = 'https://example.com/'
-const ENTITIES_WIDTH = 260
+const ENTITIES_WIDTH = 240
 const NOTES_WIDTH = 360
 const CHROME_HEIGHT = 52
 
@@ -210,7 +217,9 @@ function createWindow(): void {
     minWidth: 1100,
     minHeight: 600,
     title: 'Sombr',
-    backgroundColor: '#f4f4f5',
+    backgroundColor: '#fafafa',
+    titleBarStyle: 'hiddenInset',
+    trafficLightPosition: { x: 14, y: 14 },
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -387,6 +396,7 @@ function registerIpc(): void {
         name: string
         type?: EntityType | null
         description?: string
+        links?: EntityLink[]
       }
     ) => {
       const store = await loadEntities()
@@ -396,7 +406,7 @@ function registerIpc(): void {
         name: payload.name,
         type: payload.type ?? null,
         description: payload.description ?? '',
-        links: [],
+        links: Array.isArray(payload.links) ? payload.links : [],
         archived: false,
         createdAt: now,
         updatedAt: now
@@ -571,6 +581,16 @@ function registerIpc(): void {
 }
 
 app.whenReady().then(() => {
+  // Rebuild default menu so the first macOS menu item picks up app.getName().
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    ...(process.platform === 'darwin'
+      ? [{ role: 'appMenu' as const }]
+      : []),
+    { role: 'fileMenu' },
+    { role: 'editMenu' },
+    { role: 'viewMenu' },
+    { role: 'windowMenu' }
+  ]))
   registerIpc()
   createWindow()
   app.on('activate', () => {

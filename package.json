@@ -1,5 +1,6 @@
 {
   "name": "sombr",
+  "productName": "Sombr",
   "version": "0.1.0",
   "description": "Sombr — hybrid browser + messaging-style notes with Reader and a thin agent",
   "main": "./out/main/index.js",
@@ -10,6 +11,16 @@
     "build": "electron-vite build",
     "preview": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json --composite false && tsc --noEmit -p tsconfig.web.json --composite false"
+  },
+  "build": {
+    "appId": "com.ethanwatsonj.sombr",
+    "productName": "Sombr",
+    "mac": {
+      "extendInfo": {
+        "CFBundleName": "Sombr",
+        "CFBundleDisplayName": "Sombr"
+      }
+    }
   },
   "dependencies": {
     "@mozilla/readability": "^0.6.0",

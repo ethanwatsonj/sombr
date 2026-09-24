@@ -20,7 +20,14 @@ type ReaderState =
     }
   | { error: string; title: string; url: string }
 
-type EntityFilter = 'all' | EntityType | 'untyped' | 'archived'
+type EntityDraft = {
+  name: string
+  type: EntityType | null
+  description: string
+  linkUrl: string
+  linkLabel: string
+  imageName: string
+}
 
 function formatTime(iso: string): string {
   try {
@@ -37,6 +44,165 @@ function typeLabel(type: EntityType | null): string {
   return 'Untyped'
 }
 
+function looksLikeUrl(value: string): boolean {
+  const t = value.trim()
+  if (/^https?:\/\//i.test(t)) return true
+  if (/^www\./i.test(t)) return true
+  try {
+    const u = new URL(t.includes('://') ? t : `https://${t}`)
+    return Boolean(u.hostname.includes('.'))
+  } catch {
+    return false
+  }
+}
+
+function normalizeDroppedUrl(raw: string): string {
+  const t = raw.trim()
+  if (/^https?:\/\//i.test(t)) return t
+  if (/^www\./i.test(t)) return `https://${t}`
+  return `https://${t}`
+}
+
+function humanizeSlug(slug: string): string {
+  return slug
+    .replace(/[-_+.]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/\b\w/g, (c) => c.toUpperCase())
+}
+
+function inferNameFromUrl(url: string): { name: string; type: EntityType | null } {
+  try {
+    const u = new URL(url)
+    const host = u.hostname.replace(/^www\./, '')
+    const parts = u.pathname.split('/').filter(Boolean)
+
+    if (host.includes('linkedin.com')) {
+      const inIdx = parts.findIndex((p) => p === 'in' || p === 'company' || p === 'school')
+      if (inIdx >= 0 && parts[inIdx + 1]) {
+        const slug = decodeURIComponent(parts[inIdx + 1])
+        return {
+          name: humanizeSlug(slug),
+          type: parts[inIdx] === 'in' ? 'person' : 'project'
+        }
+      }
+    }
+
+    if (host.includes('twitter.com') || host.includes('x.com')) {
+      const handle = parts[0]
+      if (handle && !['home', 'i', 'search', 'explore'].includes(handle.toLowerCase())) {
+        return { name: `@${handle.replace(/^@/, '')}`, type: 'person' }
+      }
+    }
+
+    if (host.includes('github.com') && parts[0]) {
+      return {
+        name: parts[1] ? `${parts[0]}/${parts[1]}` : parts[0],
+        type: parts[1] ? 'project' : 'person'
+      }
+    }
+
+    if (parts.length > 0) {
+      const last = decodeURIComponent(parts[parts.length - 1]).replace(/\.[a-z0-9]+$/i, '')
+      if (last && last.length > 1 && last.length < 60) {
+        return { name: humanizeSlug(last), type: null }
+      }
+    }
+
+    return { name: host, type: null }
+  } catch {
+    return { name: 'Untitled', type: null }
+  }
+}
+
+function inferDraftFromDrop(data: DataTransfer): EntityDraft {
+  const uri = data.getData('text/uri-list').split(/\r?\n/).find((l) => l && !l.startsWith('#'))
+  const plain = data.getData('text/plain').trim()
+  const html = data.getData('text/html')
+  const file = data.files?.[0]
+
+  let linkUrl = ''
+  if (uri && looksLikeUrl(uri)) linkUrl = normalizeDroppedUrl(uri)
+  else if (plain && looksLikeUrl(plain.split(/\s+/)[0] || '')) {
+    linkUrl = normalizeDroppedUrl(plain.split(/\s+/)[0] || plain)
+  } else if (html) {
+    const hrefMatch = html.match(/href=["']([^"']+)["']/i)
+    if (hrefMatch?.[1] && looksLikeUrl(hrefMatch[1])) {
+      linkUrl = normalizeDroppedUrl(hrefMatch[1])
+    }
+  }
+
+  if (linkUrl) {
+    const inferred = inferNameFromUrl(linkUrl)
+    let name = inferred.name
+    const titleMatch = html?.match(/<[^>]+title=["']([^"']+)["']/i)
+    if (titleMatch?.[1]?.trim()) name = titleMatch[1].trim()
+    return {
+      name,
+      type: inferred.type,
+      description: '',
+      linkUrl,
+      linkLabel: '',
+      imageName: ''
+    }
+  }
+
+  if (file && file.type.startsWith('image/')) {
+    const base = file.name.replace(/\.[^.]+$/, '') || 'Image'
+    return {
+      name: humanizeSlug(base) || 'Image',
+      type: null,
+      description: `Dropped image: ${file.name}`,
+      linkUrl: '',
+      linkLabel: '',
+      imageName: file.name
+    }
+  }
+
+  if (plain) {
+    const firstLine = plain.split(/\r?\n/).find((l) => l.trim()) || plain
+    const name = firstLine.trim().slice(0, 80) || 'Untitled'
+    return {
+      name,
+      type: null,
+      description: plain.length > 80 ? plain : '',
+      linkUrl: '',
+      linkLabel: '',
+      imageName: ''
+    }
+  }
+
+  if (file) {
+    const base = file.name.replace(/\.[^.]+$/, '') || file.name
+    return {
+      name: humanizeSlug(base) || 'Untitled',
+      type: null,
+      description: `Dropped file: ${file.name}`,
+      linkUrl: '',
+      linkLabel: '',
+      imageName: file.type.startsWith('image/') ? file.name : ''
+    }
+  }
+
+  return {
+    name: 'Untitled',
+    type: null,
+    description: '',
+    linkUrl: '',
+    linkLabel: '',
+    imageName: ''
+  }
+}
+
+const emptyDraft = (): EntityDraft => ({
+  name: 'Untitled',
+  type: null,
+  description: '',
+  linkUrl: '',
+  linkLabel: '',
+  imageName: ''
+})
+
 export default function App(): React.JSX.Element {
   const [nav, setNav] = useState<NavState>({
     url: 'https://example.com/',
@@ -47,9 +213,12 @@ export default function App(): React.JSX.Element {
   const [urlDraft, setUrlDraft] = useState(nav.url)
   const [store, setStore] = useState<NotesStore>({ messages: [] })
   const [entitiesStore, setEntitiesStore] = useState<EntitiesStore>({ entities: [] })
-  const [entityFilter, setEntityFilter] = useState<EntityFilter>('all')
   const [selectedEntityId, setSelectedEntityId] = useState<string | null>(null)
-  const [createName, setCreateName] = useState('')
+  const [renamingId, setRenamingId] = useState<string | null>(null)
+  const [renameDraft, setRenameDraft] = useState('')
+  const [draftOpen, setDraftOpen] = useState(false)
+  const [entityDraft, setEntityDraft] = useState<EntityDraft>(emptyDraft)
+  const [dragOver, setDragOver] = useState(false)
   const [linkUrl, setLinkUrl] = useState('')
   const [linkLabel, setLinkLabel] = useState('')
   const [draft, setDraft] = useState('')
@@ -58,6 +227,9 @@ export default function App(): React.JSX.Element {
   const [readerOpen, setReaderOpen] = useState(false)
   const [reader, setReader] = useState<ReaderState>(null)
   const threadEnd = useRef<HTMLDivElement>(null)
+  const renameInputRef = useRef<HTMLInputElement>(null)
+  const draftNameRef = useRef<HTMLInputElement>(null)
+  const dragDepth = useRef(0)
 
   useEffect(() => {
     void window.browserNotes.notesLoad().then(setStore)
@@ -77,15 +249,23 @@ export default function App(): React.JSX.Element {
     threadEnd.current?.scrollIntoView({ behavior: 'smooth' })
   }, [store.messages.length])
 
-  const filteredEntities = useMemo(() => {
-    return entitiesStore.entities.filter((e) => {
-      if (entityFilter === 'archived') return e.archived
-      if (e.archived) return false
-      if (entityFilter === 'all') return true
-      if (entityFilter === 'untyped') return e.type === null
-      return e.type === entityFilter
-    })
-  }, [entitiesStore.entities, entityFilter])
+  useEffect(() => {
+    if (renamingId) renameInputRef.current?.focus()
+  }, [renamingId])
+
+  useEffect(() => {
+    if (draftOpen) {
+      requestAnimationFrame(() => {
+        draftNameRef.current?.focus()
+        draftNameRef.current?.select()
+      })
+    }
+  }, [draftOpen])
+
+  const visibleEntities = useMemo(
+    () => entitiesStore.entities.filter((e) => !e.archived),
+    [entitiesStore.entities]
+  )
 
   const selectedEntity =
     entitiesStore.entities.find((e) => e.id === selectedEntityId) ?? null
@@ -158,18 +338,65 @@ export default function App(): React.JSX.Element {
     }
   }
 
-  async function createEntity(e: FormEvent): Promise<void> {
-    e.preventDefault()
-    const name = createName.trim()
-    if (!name) return
+  async function createUntitledEntity(): Promise<void> {
     setBusy(true)
     try {
-      const next = await window.browserNotes.entitiesCreate({ name })
+      const next = await window.browserNotes.entitiesCreate({ name: 'Untitled' })
       setEntitiesStore(next)
-      setCreateName('')
+      const created = next.entities[0]
+      if (created) {
+        setSelectedEntityId(created.id)
+        setRenamingId(created.id)
+        setRenameDraft(created.name)
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function openDraft(seed?: Partial<EntityDraft>): void {
+    setEntityDraft({ ...emptyDraft(), ...seed })
+    setDraftOpen(true)
+    setSelectedEntityId(null)
+  }
+
+  async function submitEntityDraft(): Promise<void> {
+    const name = entityDraft.name.trim() || 'Untitled'
+    setBusy(true)
+    try {
+      const links: EntityLink[] = entityDraft.linkUrl.trim()
+        ? [
+            {
+              id: crypto.randomUUID(),
+              url: normalizeDroppedUrl(entityDraft.linkUrl.trim()),
+              label: entityDraft.linkLabel.trim()
+            }
+          ]
+        : []
+      const next = await window.browserNotes.entitiesCreate({
+        name,
+        type: entityDraft.type,
+        description: entityDraft.description,
+        links
+      })
+      setEntitiesStore(next)
       const created = next.entities[0]
       if (created) setSelectedEntityId(created.id)
-      if (entityFilter === 'archived') setEntityFilter('all')
+      setDraftOpen(false)
+      setEntityDraft(emptyDraft())
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function commitRename(id: string): Promise<void> {
+    const next = renameDraft.trim() || 'Untitled'
+    setRenamingId(null)
+    const entity = entitiesStore.entities.find((e) => e.id === id)
+    if (!entity || next === entity.name) return
+    setBusy(true)
+    try {
+      setEntitiesStore(await window.browserNotes.entitiesUpdate({ id, name: next }))
     } finally {
       setBusy(false)
     }
@@ -218,6 +445,30 @@ export default function App(): React.JSX.Element {
     })
   }
 
+  function onSidebarDragEnter(e: React.DragEvent): void {
+    e.preventDefault()
+    dragDepth.current += 1
+    setDragOver(true)
+  }
+
+  function onSidebarDragLeave(e: React.DragEvent): void {
+    e.preventDefault()
+    dragDepth.current = Math.max(0, dragDepth.current - 1)
+    if (dragDepth.current === 0) setDragOver(false)
+  }
+
+  function onSidebarDragOver(e: React.DragEvent): void {
+    e.preventDefault()
+    e.dataTransfer.dropEffect = 'copy'
+  }
+
+  function onSidebarDrop(e: React.DragEvent): void {
+    e.preventDefault()
+    dragDepth.current = 0
+    setDragOver(false)
+    openDraft(inferDraftFromDrop(e.dataTransfer))
+  }
+
   function renderMessage(msg: NoteMessage): React.JSX.Element {
     return (
       <article key={msg.id} className={`msg ${msg.kind}`}>
@@ -230,75 +481,182 @@ export default function App(): React.JSX.Element {
     )
   }
 
-  const filters: { id: EntityFilter; label: string }[] = [
-    { id: 'all', label: 'All' },
-    { id: 'person', label: 'People' },
-    { id: 'project', label: 'Projects' },
-    { id: 'area', label: 'Areas' },
-    { id: 'untyped', label: 'Untyped' },
-    { id: 'archived', label: 'Archived' }
-  ]
-
   return (
     <div className="app">
-      <aside className="entities-column">
+      <aside
+        className={`entities-column${dragOver ? ' drop-active' : ''}`}
+        onDragEnter={onSidebarDragEnter}
+        onDragLeave={onSidebarDragLeave}
+        onDragOver={onSidebarDragOver}
+        onDrop={onSidebarDrop}
+      >
         <header className="entities-header">
           <h2>Entities</h2>
-          <p>People · projects · areas</p>
+          <button
+            type="button"
+            className="icon-btn"
+            disabled={busy}
+            aria-label="New entity"
+            title="New entity"
+            onClick={() => void createUntitledEntity()}
+          >
+            <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+              <path
+                d="M7 1.5v11M1.5 7h11"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+              />
+            </svg>
+          </button>
         </header>
 
-        <form className="entity-create" onSubmit={(e) => void createEntity(e)}>
-          <input
-            value={createName}
-            onChange={(e) => setCreateName(e.target.value)}
-            placeholder="New entity name…"
-            aria-label="New entity name"
-          />
-          <button type="submit" disabled={busy || !createName.trim()}>
-            Add
-          </button>
-        </form>
+        {dragOver ? (
+          <div className="drop-affordance" aria-live="polite">
+            Drop to create entity
+          </div>
+        ) : null}
 
-        <div className="entity-filters" role="tablist" aria-label="Entity filters">
-          {filters.map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              role="tab"
-              aria-selected={entityFilter === f.id}
-              className={entityFilter === f.id ? 'active' : undefined}
-              onClick={() => setEntityFilter(f.id)}
-            >
-              {f.label}
-            </button>
-          ))}
-        </div>
+        {draftOpen ? (
+          <div className="entity-draft">
+            <div className="entity-draft-title">New entity</div>
+            <label className="field">
+              <span>Name</span>
+              <input
+                ref={draftNameRef}
+                value={entityDraft.name}
+                onChange={(e) =>
+                  setEntityDraft((d) => ({ ...d, name: e.target.value }))
+                }
+                disabled={busy}
+              />
+            </label>
+            <label className="field">
+              <span>Type</span>
+              <select
+                value={entityDraft.type ?? ''}
+                onChange={(e) => {
+                  const v = e.target.value
+                  setEntityDraft((d) => ({
+                    ...d,
+                    type: v === '' ? null : (v as EntityType)
+                  }))
+                }}
+                disabled={busy}
+              >
+                <option value="">No type</option>
+                <option value="person">Person</option>
+                <option value="project">Project</option>
+                <option value="area">Area</option>
+              </select>
+            </label>
+            {entityDraft.linkUrl ? (
+              <label className="field">
+                <span>Link</span>
+                <input
+                  value={entityDraft.linkUrl}
+                  onChange={(e) =>
+                    setEntityDraft((d) => ({ ...d, linkUrl: e.target.value }))
+                  }
+                  disabled={busy}
+                />
+              </label>
+            ) : null}
+            {entityDraft.description ? (
+              <label className="field">
+                <span>Notes</span>
+                <textarea
+                  value={entityDraft.description}
+                  onChange={(e) =>
+                    setEntityDraft((d) => ({ ...d, description: e.target.value }))
+                  }
+                  rows={3}
+                  disabled={busy}
+                />
+              </label>
+            ) : null}
+            {entityDraft.imageName ? (
+              <p className="field-hint">Image: {entityDraft.imageName}</p>
+            ) : null}
+            <div className="entity-draft-actions">
+              <button
+                type="button"
+                className="ghost"
+                disabled={busy}
+                onClick={() => {
+                  setDraftOpen(false)
+                  setEntityDraft(emptyDraft())
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="submit-btn"
+                disabled={busy || !entityDraft.name.trim()}
+                onClick={() => void submitEntityDraft()}
+              >
+                Submit
+              </button>
+            </div>
+          </div>
+        ) : null}
 
         <div className="entity-list">
-          {filteredEntities.length === 0 ? (
-            <div className="empty">
-              {entityFilter === 'archived'
-                ? 'No archived entities.'
-                : entitiesStore.entities.length === 0
-                  ? 'No entities yet. Add a person, project, or area to follow later.'
-                  : 'Nothing in this filter.'}
-            </div>
+          {visibleEntities.length === 0 && !draftOpen ? (
+            <div className="empty">Drop a link or press + to add an entity.</div>
           ) : (
-            filteredEntities.map((entity) => (
-              <button
-                key={entity.id}
-                type="button"
-                className={`entity-row${selectedEntityId === entity.id ? ' selected' : ''}${entity.archived ? ' archived' : ''}`}
-                onClick={() => setSelectedEntityId(entity.id)}
-              >
-                <span className="entity-row-name">{entity.name}</span>
-                <span className="entity-row-type">{typeLabel(entity.type)}</span>
-              </button>
-            ))
+            visibleEntities.map((entity) => {
+              const isRenaming = renamingId === entity.id
+              return (
+                <div
+                  key={entity.id}
+                  className={`entity-row${selectedEntityId === entity.id ? ' selected' : ''}`}
+                  onClick={() => {
+                    if (!isRenaming) {
+                      setSelectedEntityId(entity.id)
+                      setDraftOpen(false)
+                    }
+                  }}
+                  onDoubleClick={() => {
+                    setRenamingId(entity.id)
+                    setRenameDraft(entity.name)
+                  }}
+                >
+                  {isRenaming ? (
+                    <input
+                      ref={renameInputRef}
+                      className="entity-rename"
+                      value={renameDraft}
+                      onChange={(e) => setRenameDraft(e.target.value)}
+                      onBlur={() => void commitRename(entity.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault()
+                          void commitRename(entity.id)
+                        }
+                        if (e.key === 'Escape') {
+                          setRenamingId(null)
+                          setRenameDraft(entity.name)
+                        }
+                      }}
+                      onClick={(e) => e.stopPropagation()}
+                    />
+                  ) : (
+                    <>
+                      <span className="entity-row-name">{entity.name}</span>
+                      {entity.type ? (
+                        <span className="entity-row-type">{typeLabel(entity.type)}</span>
+                      ) : null}
+                    </>
+                  )}
+                </div>
+              )
+            })
           )}
         </div>
 
-        {selectedEntity ? (
+        {selectedEntity && !draftOpen ? (
           <EntityDetail
             entity={selectedEntity}
             busy={busy}
@@ -551,7 +909,7 @@ function EntityDetail(props: {
       <div className="field">
         <span>Links</span>
         {entity.links.length === 0 ? (
-          <p className="field-hint">No links yet. Add social or site URLs for later capture.</p>
+          <p className="field-hint">No links yet.</p>
         ) : (
           <ul className="link-list">
             {entity.links.map((link) => (

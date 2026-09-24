@@ -31,9 +31,11 @@ npm run dev
 
 ## Layout
 
-- **Left (~260px):** entities library — create, filter (All / People / Projects / Areas / Untyped / Archived), rename, type, description, links, archive
-- **Center:** back / forward / reload, address bar, Reader toggle, live page (BrowserView) or Reader article
+- **Left (~240px):** Entities — plus button, drag-and-drop draft create (URL / text / image), list + detail; no type filters
+- **Center:** traffic-lights-only title bar (`hiddenInset`), address chrome, Reader, live page (BrowserView)
 - **Right (~360px):** notes thread (user / clip / agent) + Capture page · Capture selection · Summarize · Outline · Draft note
+
+macOS menu bar app name is **Sombr** (`app.setName` + `productName`).
 
 ## After POC
 
