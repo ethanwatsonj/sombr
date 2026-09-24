@@ -11,6 +11,7 @@ Electron macOS app: browse the live web beside a messaging-style notes thread, k
 - Mozilla Readability + DOMPurify for Reader
 - Notes + entities as JSON under Electron `userData` (`notes-thread.json`, `entities.json`)
 - Agent: OpenAI-compatible HTTP when `OPENAI_API_KEY` is set; otherwise a deterministic offline stub
+- Entity capture digest: heuristic from URL + title + Readability/meta; optional Gemini when `GEMINI_API_KEY` is set
 
 ## Run (macOS)
 
@@ -31,7 +32,7 @@ npm run dev
 
 ## Layout
 
-- **Left (~240px):** Entities — plus button, drag-and-drop draft create (URL / text / image), list + detail; no type filters
+- **Left (~240px):** Entities — **+** digests the current BrowserView tab into a capture draft (name / type / link / breakdown) → Confirm creates the entity and runs a lightweight presence scan; no DnD
 - **Center:** traffic-lights-only title bar (`hiddenInset`), address chrome, Reader, live page (BrowserView)
 - **Right (~360px):** notes thread (user / clip / agent) + Capture page · Capture selection · Summarize · Outline · Draft note
 

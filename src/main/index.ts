@@ -278,6 +278,335 @@ function parseArticle(html: string, url: string): {
   }
 }
 
+type PresenceLink = { url: string; label: string }
+
+const SOCIAL_HOST_LABELS: Array<{ match: RegExp; label: string }> = [
+  { match: /(^|\.)linkedin\.com$/i, label: 'LinkedIn' },
+  { match: /(^|\.)(twitter|x)\.com$/i, label: 'X / Twitter' },
+  { match: /(^|\.)github\.com$/i, label: 'GitHub' },
+  { match: /(^|\.)gitlab\.com$/i, label: 'GitLab' },
+  { match: /(^|\.)instagram\.com$/i, label: 'Instagram' },
+  { match: /(^|\.)(youtube|youtu)\.be$/i, label: 'YouTube' },
+  { match: /(^|\.)youtube\.com$/i, label: 'YouTube' },
+  { match: /(^|\.)medium\.com$/i, label: 'Medium' },
+  { match: /(^|\.)substack\.com$/i, label: 'Substack' },
+  { match: /(^|\.)behance\.net$/i, label: 'Behance' },
+  { match: /(^|\.)dribbble\.com$/i, label: 'Dribbble' },
+  { match: /(^|\.)spotify\.com$/i, label: 'Spotify' },
+  { match: /(^|\.)mastodon\./i, label: 'Mastodon' },
+  { match: /(^|\.)bsky\.app$/i, label: 'Bluesky' },
+  { match: /(^|\.)tiktok\.com$/i, label: 'TikTok' },
+  { match: /(^|\.)threads\.net$/i, label: 'Threads' },
+  { match: /(^|\.)facebook\.com$/i, label: 'Facebook' }
+]
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '')
+  } catch {
+    return ''
+  }
+}
+
+function labelForUrl(url: string): string {
+  const host = hostOf(url)
+  for (const row of SOCIAL_HOST_LABELS) {
+    if (row.match.test(host)) return row.label
+  }
+  if (/portfolio|about|work|projects/i.test(url)) return 'Portfolio'
+  return host || 'Link'
+}
+
+function isPresenceCandidate(url: string, pageUrl: string): boolean {
+  try {
+    const u = new URL(url)
+    if (!/^https?:$/i.test(u.protocol)) return false
+    const host = u.hostname.replace(/^www\./, '')
+    const pageHost = hostOf(pageUrl)
+    if (SOCIAL_HOST_LABELS.some((r) => r.match.test(host))) return true
+    // Same-site about / contact / work pages
+    if (host === pageHost && /\/(about|contact|work|projects|portfolio|bio|cv|resume)(\/|$)/i.test(u.pathname)) {
+      return true
+    }
+    // External personal-looking hosts linked from profiles
+    if (
+      host !== pageHost &&
+      !/(google|gstatic|cloudflare|facebook\.net|doubleclick|analytics|cdn\.|fonts\.)/i.test(host) &&
+      /portfolio|personal|\.me$|\.dev$|\.io$/i.test(host)
+    ) {
+      return true
+    }
+    return false
+  } catch {
+    return false
+  }
+}
+
+function extractMeta(html: string, pageUrl: string): {
+  description: string
+  ogTitle: string
+  ogSite: string
+  candidateLinks: PresenceLink[]
+} {
+  try {
+    const { document } = parseHTML(html)
+    const metaContent = (sel: string): string => {
+      const el = document.querySelector(sel)
+      return (el?.getAttribute('content') || '').trim()
+    }
+    const description =
+      metaContent('meta[name="description"]') ||
+      metaContent('meta[property="og:description"]') ||
+      metaContent('meta[name="twitter:description"]')
+    const ogTitle =
+      metaContent('meta[property="og:title"]') || metaContent('meta[name="twitter:title"]')
+    const ogSite = metaContent('meta[property="og:site_name"]')
+
+    const seen = new Set<string>()
+    const candidateLinks: PresenceLink[] = []
+    const anchors = document.querySelectorAll('a[href]')
+    for (const a of Array.from(anchors)) {
+      const href = (a.getAttribute('href') || '').trim()
+      if (!href || href.startsWith('#') || href.startsWith('mailto:') || href.startsWith('javascript:')) {
+        continue
+      }
+      let abs = href
+      try {
+        abs = new URL(href, pageUrl).href
+      } catch {
+        continue
+      }
+      const key = abs.replace(/\/$/, '').toLowerCase()
+      if (seen.has(key)) continue
+      if (!isPresenceCandidate(abs, pageUrl)) continue
+      seen.add(key)
+      candidateLinks.push({ url: abs, label: labelForUrl(abs) })
+      if (candidateLinks.length >= 24) break
+    }
+    return { description, ogTitle, ogSite, candidateLinks }
+  } catch {
+    return { description: '', ogTitle: '', ogSite: '', candidateLinks: [] }
+  }
+}
+
+function humanizeSlug(slug: string): string {
+  return slug
+    .replace(/[-_+.]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/\b\w/g, (c) => c.toUpperCase())
+}
+
+function cleanPageTitle(title: string): string {
+  return title
+    .replace(/\s*[|\-–—·•]\s*(LinkedIn|Twitter|X|GitHub|Instagram|YouTube|Medium|Substack).*$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function inferEntityFromPage(input: {
+  url: string
+  title: string
+  byline: string
+  description: string
+  ogTitle: string
+  textSample: string
+}): { name: string; type: EntityType | null; summary: string } {
+  const { url, title, byline, description, ogTitle, textSample } = input
+  let type: EntityType | null = null
+  let name = cleanPageTitle(ogTitle || title) || 'Untitled'
+
+  try {
+    const u = new URL(url)
+    const host = u.hostname.replace(/^www\./, '')
+    const parts = u.pathname.split('/').filter(Boolean)
+
+    if (host.includes('linkedin.com')) {
+      const inIdx = parts.findIndex((p) => p === 'in' || p === 'company' || p === 'school')
+      if (inIdx >= 0 && parts[inIdx + 1]) {
+        const slug = decodeURIComponent(parts[inIdx + 1])
+        name = cleanPageTitle(ogTitle || title) || humanizeSlug(slug)
+        type = parts[inIdx] === 'in' ? 'person' : 'project'
+      }
+    } else if (host.includes('twitter.com') || host.includes('x.com')) {
+      const handle = parts[0]
+      if (handle && !['home', 'i', 'search', 'explore'].includes(handle.toLowerCase())) {
+        name = cleanPageTitle(ogTitle || title) || `@${handle.replace(/^@/, '')}`
+        type = 'person'
+      }
+    } else if (host.includes('github.com') && parts[0]) {
+      if (parts[1] && !['repositories', 'projects', 'stars', 'followers'].includes(parts[1])) {
+        name = `${parts[0]}/${parts[1]}`
+        type = 'project'
+      } else {
+        name = cleanPageTitle(ogTitle || title) || parts[0]
+        type = 'person'
+      }
+    } else if (
+      /portfolio|personal|\.me$|\.dev$|about\.me|carrd\.co|read\.cv|notion\.site/i.test(host) ||
+      /\/(about|portfolio|bio|cv|resume)(\/|$)/i.test(u.pathname)
+    ) {
+      type = 'person'
+      name = cleanPageTitle(ogTitle || title) || humanizeSlug(host.split('.')[0] || host)
+    } else if (/docs\.|github\.io|product|docs|changelog|app\./i.test(host) || parts[0] === 'docs') {
+      type = 'project'
+    }
+  } catch {
+    /* keep defaults */
+  }
+
+  if (byline && type === 'person' && name.length > 48) {
+    name = byline.split(/[|,]/)[0]?.trim() || name
+  }
+
+  const snippet =
+    description ||
+    textSample
+      .split(/\n+/)
+      .map((l) => l.trim())
+      .filter((l) => l.length > 40)
+      .slice(0, 2)
+      .join(' ')
+      .slice(0, 280) ||
+    textSample.replace(/\s+/g, ' ').trim().slice(0, 220)
+
+  const kindBit =
+    type === 'person' ? 'Looks like a person / profile page.' : type === 'project' ? 'Looks like a project or product page.' : 'Kind unclear from the URL alone.'
+
+  const summary = [kindBit, snippet].filter(Boolean).join(' ').trim().slice(0, 420)
+
+  return { name: name.slice(0, 120) || 'Untitled', type, summary }
+}
+
+export interface PageDigest {
+  url: string
+  title: string
+  byline: string
+  name: string
+  type: EntityType | null
+  summary: string
+  linkUrl: string
+  linkLabel: string
+  candidateLinks: PresenceLink[]
+  mode: 'heuristic' | 'gemini'
+}
+
+async function maybeGeminiRefine(digest: PageDigest, textSample: string): Promise<PageDigest> {
+  const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY
+  if (!apiKey) return digest
+
+  const model = process.env.GEMINI_MODEL || 'gemini-2.0-flash'
+  const prompt = `You help capture a web page as a CRM-style entity.
+Return ONLY compact JSON with keys: name (string), type ("person"|"project"|"area"|null), summary (1-2 short sentences).
+Page title: ${digest.title}
+URL: ${digest.url}
+Byline: ${digest.byline}
+Heuristic name: ${digest.name}
+Heuristic type: ${digest.type}
+Heuristic summary: ${digest.summary}
+Text sample:
+${textSample.slice(0, 4000)}`
+
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          generationConfig: { temperature: 0.2 }
+        })
+      }
+    )
+    if (!res.ok) return digest
+    const data = (await res.json()) as {
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>
+    }
+    const text = data.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || ''
+    const jsonMatch = text.match(/\{[\s\S]*\}/)
+    if (!jsonMatch) return digest
+    const parsed = JSON.parse(jsonMatch[0]) as {
+      name?: string
+      type?: string | null
+      summary?: string
+    }
+    const type =
+      parsed.type === 'person' || parsed.type === 'project' || parsed.type === 'area'
+        ? parsed.type
+        : parsed.type === null
+          ? null
+          : digest.type
+    return {
+      ...digest,
+      name: (parsed.name || digest.name).trim().slice(0, 120) || digest.name,
+      type,
+      summary: (parsed.summary || digest.summary).trim().slice(0, 420) || digest.summary,
+      mode: 'gemini'
+    }
+  } catch {
+    return digest
+  }
+}
+
+async function digestCurrentPage(): Promise<PageDigest> {
+  const { html, url, title } = await extractPageHtml()
+  const article = parseArticle(html, url)
+  const meta = extractMeta(html, url)
+  let textSample = (article?.textContent || '').trim()
+  if (!textSample && browserView) {
+    textSample = String(
+      await browserView.webContents.executeJavaScript(`document.body?.innerText?.slice(0, 6000) || ''`, true)
+    ).trim()
+  }
+  const inferred = inferEntityFromPage({
+    url,
+    title,
+    byline: article?.byline || '',
+    description: meta.description,
+    ogTitle: meta.ogTitle,
+    textSample
+  })
+  const base: PageDigest = {
+    url,
+    title: article?.title || title || meta.ogTitle || 'Untitled',
+    byline: article?.byline || '',
+    name: inferred.name,
+    type: inferred.type,
+    summary: inferred.summary,
+    linkUrl: url,
+    linkLabel: labelForUrl(url),
+    candidateLinks: meta.candidateLinks,
+    mode: 'heuristic'
+  }
+  return maybeGeminiRefine(base, textSample)
+}
+
+function mergePresenceLinks(
+  existing: EntityLink[],
+  candidates: PresenceLink[],
+  skipUrl?: string
+): { links: EntityLink[]; added: PresenceLink[] } {
+  const seen = new Set(
+    existing.map((l) => l.url.replace(/\/$/, '').toLowerCase())
+  )
+  if (skipUrl) seen.add(skipUrl.replace(/\/$/, '').toLowerCase())
+  const added: PresenceLink[] = []
+  const links = [...existing]
+  for (const c of candidates) {
+    const key = c.url.replace(/\/$/, '').toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    added.push(c)
+    links.push({
+      id: crypto.randomUUID(),
+      url: c.url,
+      label: c.label
+    })
+  }
+  return { links, added }
+}
+
 function offlineAgentReply(
   mode: 'summarize' | 'outline' | 'draft',
   pageText: string,
@@ -497,6 +826,62 @@ function registerIpc(): void {
       url
     }
   })
+
+  ipcMain.handle('page:digest', async () => {
+    try {
+      return { ok: true as const, digest: await digestCurrentPage() }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      return { ok: false as const, error: msg }
+    }
+  })
+
+  ipcMain.handle(
+    'entities:collect-presence',
+    async (_e, payload: { entityId: string; seedUrl?: string }) => {
+      const store = await loadEntities()
+      const idx = store.entities.findIndex((e) => e.id === payload.entityId)
+      if (idx === -1) throw new Error('Entity not found')
+      const entity = store.entities[idx]
+
+      let candidates: PresenceLink[] = []
+      let sourceUrl = payload.seedUrl || ''
+      try {
+        const { html, url } = await extractPageHtml()
+        sourceUrl = sourceUrl || url
+        const meta = extractMeta(html, url)
+        candidates = meta.candidateLinks
+        // Also include the current page itself if it's a social profile and not already linked
+        if (isPresenceCandidate(url, url) && url !== payload.seedUrl) {
+          candidates = [{ url, label: labelForUrl(url) }, ...candidates]
+        }
+      } catch {
+        candidates = []
+      }
+
+      const { links, added } = mergePresenceLinks(entity.links, candidates, payload.seedUrl)
+      let description = entity.description
+      if (added.length) {
+        const note = `Presence scan: found ${added.map((a) => a.label).join(', ')}.`
+        description = description ? `${description}\n\n${note}` : note
+      } else {
+        const note = sourceUrl
+          ? `Presence scan: no extra social/portfolio links found on ${sourceUrl}.`
+          : 'Presence scan: no extra social/portfolio links found.'
+        description = description ? `${description}\n\n${note}` : note
+      }
+
+      const next = normalizeEntity({
+        ...entity,
+        links,
+        description,
+        updatedAt: new Date().toISOString()
+      })
+      store.entities[idx] = next
+      await saveEntities(store)
+      return { store, added, scannedUrl: sourceUrl }
+    }
+  )
 
   ipcMain.handle('page:capture', async (_e, mode: 'page' | 'selection') => {
     const { html, url, title } = await extractPageHtml()

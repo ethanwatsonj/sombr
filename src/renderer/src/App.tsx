@@ -7,7 +7,8 @@ import type {
   EntitiesStore,
   NoteMessage,
   NotesStore,
-  NavState
+  NavState,
+  PageDigest
 } from '../../preload/index'
 
 type ReaderState =
@@ -23,10 +24,12 @@ type ReaderState =
 type EntityDraft = {
   name: string
   type: EntityType | null
-  description: string
+  summary: string
   linkUrl: string
   linkLabel: string
-  imageName: string
+  pageTitle: string
+  digestMode: 'heuristic' | 'gemini' | null
+  candidateCount: number
 }
 
 function formatTime(iso: string): string {
@@ -44,163 +47,36 @@ function typeLabel(type: EntityType | null): string {
   return 'Untyped'
 }
 
-function looksLikeUrl(value: string): boolean {
-  const t = value.trim()
-  if (/^https?:\/\//i.test(t)) return true
-  if (/^www\./i.test(t)) return true
-  try {
-    const u = new URL(t.includes('://') ? t : `https://${t}`)
-    return Boolean(u.hostname.includes('.'))
-  } catch {
-    return false
-  }
-}
-
-function normalizeDroppedUrl(raw: string): string {
+function normalizeUrl(raw: string): string {
   const t = raw.trim()
+  if (!t) return ''
   if (/^https?:\/\//i.test(t)) return t
   if (/^www\./i.test(t)) return `https://${t}`
   return `https://${t}`
 }
 
-function humanizeSlug(slug: string): string {
-  return slug
-    .replace(/[-_+.]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .replace(/\b\w/g, (c) => c.toUpperCase())
-}
-
-function inferNameFromUrl(url: string): { name: string; type: EntityType | null } {
-  try {
-    const u = new URL(url)
-    const host = u.hostname.replace(/^www\./, '')
-    const parts = u.pathname.split('/').filter(Boolean)
-
-    if (host.includes('linkedin.com')) {
-      const inIdx = parts.findIndex((p) => p === 'in' || p === 'company' || p === 'school')
-      if (inIdx >= 0 && parts[inIdx + 1]) {
-        const slug = decodeURIComponent(parts[inIdx + 1])
-        return {
-          name: humanizeSlug(slug),
-          type: parts[inIdx] === 'in' ? 'person' : 'project'
-        }
-      }
-    }
-
-    if (host.includes('twitter.com') || host.includes('x.com')) {
-      const handle = parts[0]
-      if (handle && !['home', 'i', 'search', 'explore'].includes(handle.toLowerCase())) {
-        return { name: `@${handle.replace(/^@/, '')}`, type: 'person' }
-      }
-    }
-
-    if (host.includes('github.com') && parts[0]) {
-      return {
-        name: parts[1] ? `${parts[0]}/${parts[1]}` : parts[0],
-        type: parts[1] ? 'project' : 'person'
-      }
-    }
-
-    if (parts.length > 0) {
-      const last = decodeURIComponent(parts[parts.length - 1]).replace(/\.[a-z0-9]+$/i, '')
-      if (last && last.length > 1 && last.length < 60) {
-        return { name: humanizeSlug(last), type: null }
-      }
-    }
-
-    return { name: host, type: null }
-  } catch {
-    return { name: 'Untitled', type: null }
-  }
-}
-
-function inferDraftFromDrop(data: DataTransfer): EntityDraft {
-  const uri = data.getData('text/uri-list').split(/\r?\n/).find((l) => l && !l.startsWith('#'))
-  const plain = data.getData('text/plain').trim()
-  const html = data.getData('text/html')
-  const file = data.files?.[0]
-
-  let linkUrl = ''
-  if (uri && looksLikeUrl(uri)) linkUrl = normalizeDroppedUrl(uri)
-  else if (plain && looksLikeUrl(plain.split(/\s+/)[0] || '')) {
-    linkUrl = normalizeDroppedUrl(plain.split(/\s+/)[0] || plain)
-  } else if (html) {
-    const hrefMatch = html.match(/href=["']([^"']+)["']/i)
-    if (hrefMatch?.[1] && looksLikeUrl(hrefMatch[1])) {
-      linkUrl = normalizeDroppedUrl(hrefMatch[1])
-    }
-  }
-
-  if (linkUrl) {
-    const inferred = inferNameFromUrl(linkUrl)
-    let name = inferred.name
-    const titleMatch = html?.match(/<[^>]+title=["']([^"']+)["']/i)
-    if (titleMatch?.[1]?.trim()) name = titleMatch[1].trim()
-    return {
-      name,
-      type: inferred.type,
-      description: '',
-      linkUrl,
-      linkLabel: '',
-      imageName: ''
-    }
-  }
-
-  if (file && file.type.startsWith('image/')) {
-    const base = file.name.replace(/\.[^.]+$/, '') || 'Image'
-    return {
-      name: humanizeSlug(base) || 'Image',
-      type: null,
-      description: `Dropped image: ${file.name}`,
-      linkUrl: '',
-      linkLabel: '',
-      imageName: file.name
-    }
-  }
-
-  if (plain) {
-    const firstLine = plain.split(/\r?\n/).find((l) => l.trim()) || plain
-    const name = firstLine.trim().slice(0, 80) || 'Untitled'
-    return {
-      name,
-      type: null,
-      description: plain.length > 80 ? plain : '',
-      linkUrl: '',
-      linkLabel: '',
-      imageName: ''
-    }
-  }
-
-  if (file) {
-    const base = file.name.replace(/\.[^.]+$/, '') || file.name
-    return {
-      name: humanizeSlug(base) || 'Untitled',
-      type: null,
-      description: `Dropped file: ${file.name}`,
-      linkUrl: '',
-      linkLabel: '',
-      imageName: file.type.startsWith('image/') ? file.name : ''
-    }
-  }
-
+function draftFromDigest(digest: PageDigest): EntityDraft {
   return {
-    name: 'Untitled',
-    type: null,
-    description: '',
-    linkUrl: '',
-    linkLabel: '',
-    imageName: ''
+    name: digest.name || digest.title || 'Untitled',
+    type: digest.type,
+    summary: digest.summary,
+    linkUrl: digest.linkUrl || digest.url,
+    linkLabel: digest.linkLabel || '',
+    pageTitle: digest.title,
+    digestMode: digest.mode,
+    candidateCount: digest.candidateLinks?.length ?? 0
   }
 }
 
 const emptyDraft = (): EntityDraft => ({
   name: 'Untitled',
   type: null,
-  description: '',
+  summary: '',
   linkUrl: '',
   linkLabel: '',
-  imageName: ''
+  pageTitle: '',
+  digestMode: null,
+  candidateCount: 0
 })
 
 export default function App(): React.JSX.Element {
@@ -218,7 +94,9 @@ export default function App(): React.JSX.Element {
   const [renameDraft, setRenameDraft] = useState('')
   const [draftOpen, setDraftOpen] = useState(false)
   const [entityDraft, setEntityDraft] = useState<EntityDraft>(emptyDraft)
-  const [dragOver, setDragOver] = useState(false)
+  const [digestError, setDigestError] = useState<string | null>(null)
+  const [digesting, setDigesting] = useState(false)
+  const [presenceStatus, setPresenceStatus] = useState<string | null>(null)
   const [linkUrl, setLinkUrl] = useState('')
   const [linkLabel, setLinkLabel] = useState('')
   const [draft, setDraft] = useState('')
@@ -229,7 +107,6 @@ export default function App(): React.JSX.Element {
   const threadEnd = useRef<HTMLDivElement>(null)
   const renameInputRef = useRef<HTMLInputElement>(null)
   const draftNameRef = useRef<HTMLInputElement>(null)
-  const dragDepth = useRef(0)
 
   useEffect(() => {
     void window.browserNotes.notesLoad().then(setStore)
@@ -254,13 +131,13 @@ export default function App(): React.JSX.Element {
   }, [renamingId])
 
   useEffect(() => {
-    if (draftOpen) {
+    if (draftOpen && !digesting) {
       requestAnimationFrame(() => {
         draftNameRef.current?.focus()
         draftNameRef.current?.select()
       })
     }
-  }, [draftOpen])
+  }, [draftOpen, digesting])
 
   const visibleEntities = useMemo(
     () => entitiesStore.entities.filter((e) => !e.archived),
@@ -338,52 +215,89 @@ export default function App(): React.JSX.Element {
     }
   }
 
-  async function createUntitledEntity(): Promise<void> {
+  async function startCaptureFromTab(): Promise<void> {
+    setSelectedEntityId(null)
+    setDigestError(null)
+    setPresenceStatus(null)
+    setDraftOpen(true)
+    setDigesting(true)
+    setEntityDraft(emptyDraft())
     setBusy(true)
     try {
-      const next = await window.browserNotes.entitiesCreate({ name: 'Untitled' })
-      setEntitiesStore(next)
-      const created = next.entities[0]
-      if (created) {
-        setSelectedEntityId(created.id)
-        setRenamingId(created.id)
-        setRenameDraft(created.name)
+      const result = await window.browserNotes.pageDigest()
+      if (!result.ok) {
+        setDigestError(result.error || 'Could not read the current tab.')
+        setEntityDraft({
+          ...emptyDraft(),
+          name: 'Untitled',
+          linkUrl: nav.url,
+          pageTitle: nav.url
+        })
+        return
       }
+      setEntityDraft(draftFromDigest(result.digest))
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      setDigestError(msg)
+      setEntityDraft({
+        ...emptyDraft(),
+        linkUrl: nav.url,
+        pageTitle: nav.url
+      })
     } finally {
+      setDigesting(false)
       setBusy(false)
     }
   }
 
-  function openDraft(seed?: Partial<EntityDraft>): void {
-    setEntityDraft({ ...emptyDraft(), ...seed })
-    setDraftOpen(true)
-    setSelectedEntityId(null)
-  }
-
-  async function submitEntityDraft(): Promise<void> {
+  async function confirmEntityDraft(): Promise<void> {
     const name = entityDraft.name.trim() || 'Untitled'
+    const seedUrl = entityDraft.linkUrl.trim()
+      ? normalizeUrl(entityDraft.linkUrl.trim())
+      : ''
     setBusy(true)
+    setPresenceStatus(null)
     try {
-      const links: EntityLink[] = entityDraft.linkUrl.trim()
+      const links: EntityLink[] = seedUrl
         ? [
             {
               id: crypto.randomUUID(),
-              url: normalizeDroppedUrl(entityDraft.linkUrl.trim()),
-              label: entityDraft.linkLabel.trim()
+              url: seedUrl,
+              label: entityDraft.linkLabel.trim() || 'Captured page'
             }
           ]
         : []
       const next = await window.browserNotes.entitiesCreate({
         name,
         type: entityDraft.type,
-        description: entityDraft.description,
+        description: entityDraft.summary.trim(),
         links
       })
       setEntitiesStore(next)
       const created = next.entities[0]
-      if (created) setSelectedEntityId(created.id)
       setDraftOpen(false)
       setEntityDraft(emptyDraft())
+      if (!created) return
+      setSelectedEntityId(created.id)
+
+      setPresenceStatus('Scanning for online presence…')
+      try {
+        const presence = await window.browserNotes.entitiesCollectPresence({
+          entityId: created.id,
+          seedUrl: seedUrl || undefined
+        })
+        setEntitiesStore(presence.store)
+        if (presence.added.length) {
+          setPresenceStatus(
+            `Added ${presence.added.length} presence link${presence.added.length === 1 ? '' : 's'}: ${presence.added.map((a) => a.label).join(', ')}.`
+          )
+        } else {
+          setPresenceStatus('Presence scan done — no extra links found on the page.')
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        setPresenceStatus(`Presence scan skipped: ${msg}`)
+      }
     } finally {
       setBusy(false)
     }
@@ -445,30 +359,6 @@ export default function App(): React.JSX.Element {
     })
   }
 
-  function onSidebarDragEnter(e: React.DragEvent): void {
-    e.preventDefault()
-    dragDepth.current += 1
-    setDragOver(true)
-  }
-
-  function onSidebarDragLeave(e: React.DragEvent): void {
-    e.preventDefault()
-    dragDepth.current = Math.max(0, dragDepth.current - 1)
-    if (dragDepth.current === 0) setDragOver(false)
-  }
-
-  function onSidebarDragOver(e: React.DragEvent): void {
-    e.preventDefault()
-    e.dataTransfer.dropEffect = 'copy'
-  }
-
-  function onSidebarDrop(e: React.DragEvent): void {
-    e.preventDefault()
-    dragDepth.current = 0
-    setDragOver(false)
-    openDraft(inferDraftFromDrop(e.dataTransfer))
-  }
-
   function renderMessage(msg: NoteMessage): React.JSX.Element {
     return (
       <article key={msg.id} className={`msg ${msg.kind}`}>
@@ -483,22 +373,16 @@ export default function App(): React.JSX.Element {
 
   return (
     <div className="app">
-      <aside
-        className={`entities-column${dragOver ? ' drop-active' : ''}`}
-        onDragEnter={onSidebarDragEnter}
-        onDragLeave={onSidebarDragLeave}
-        onDragOver={onSidebarDragOver}
-        onDrop={onSidebarDrop}
-      >
+      <aside className="entities-column">
         <header className="entities-header">
           <h2>Entities</h2>
           <button
             type="button"
             className="icon-btn"
-            disabled={busy}
-            aria-label="New entity"
-            title="New entity"
-            onClick={() => void createUntitledEntity()}
+            disabled={busy || digesting}
+            aria-label="Capture current tab as entity"
+            title="Capture current tab"
+            onClick={() => void startCaptureFromTab()}
           >
             <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
               <path
@@ -511,15 +395,21 @@ export default function App(): React.JSX.Element {
           </button>
         </header>
 
-        {dragOver ? (
-          <div className="drop-affordance" aria-live="polite">
-            Drop to create entity
-          </div>
-        ) : null}
-
         {draftOpen ? (
           <div className="entity-draft">
-            <div className="entity-draft-title">New entity</div>
+            <div className="entity-draft-title">Capture draft</div>
+            {digesting ? (
+              <p className="field-hint">Reading current tab…</p>
+            ) : null}
+            {digestError ? <p className="draft-error">{digestError}</p> : null}
+            {!digesting && entityDraft.pageTitle ? (
+              <p className="field-hint draft-source">
+                From: {entityDraft.pageTitle}
+                {entityDraft.digestMode
+                  ? ` · ${entityDraft.digestMode === 'gemini' ? 'Gemini' : 'heuristic'}`
+                  : ''}
+              </p>
+            ) : null}
             <label className="field">
               <span>Name</span>
               <input
@@ -528,7 +418,7 @@ export default function App(): React.JSX.Element {
                 onChange={(e) =>
                   setEntityDraft((d) => ({ ...d, name: e.target.value }))
                 }
-                disabled={busy}
+                disabled={busy || digesting}
               />
             </label>
             <label className="field">
@@ -542,7 +432,7 @@ export default function App(): React.JSX.Element {
                     type: v === '' ? null : (v as EntityType)
                   }))
                 }}
-                disabled={busy}
+                disabled={busy || digesting}
               >
                 <option value="">No type</option>
                 <option value="person">Person</option>
@@ -550,42 +440,45 @@ export default function App(): React.JSX.Element {
                 <option value="area">Area</option>
               </select>
             </label>
-            {entityDraft.linkUrl ? (
-              <label className="field">
-                <span>Link</span>
-                <input
-                  value={entityDraft.linkUrl}
-                  onChange={(e) =>
-                    setEntityDraft((d) => ({ ...d, linkUrl: e.target.value }))
-                  }
-                  disabled={busy}
-                />
-              </label>
-            ) : null}
-            {entityDraft.description ? (
-              <label className="field">
-                <span>Notes</span>
-                <textarea
-                  value={entityDraft.description}
-                  onChange={(e) =>
-                    setEntityDraft((d) => ({ ...d, description: e.target.value }))
-                  }
-                  rows={3}
-                  disabled={busy}
-                />
-              </label>
-            ) : null}
-            {entityDraft.imageName ? (
-              <p className="field-hint">Image: {entityDraft.imageName}</p>
+            <label className="field">
+              <span>Link (capture hook)</span>
+              <input
+                value={entityDraft.linkUrl}
+                onChange={(e) =>
+                  setEntityDraft((d) => ({ ...d, linkUrl: e.target.value }))
+                }
+                disabled={busy || digesting}
+                placeholder="https://…"
+              />
+            </label>
+            <label className="field">
+              <span>Breakdown</span>
+              <textarea
+                value={entityDraft.summary}
+                onChange={(e) =>
+                  setEntityDraft((d) => ({ ...d, summary: e.target.value }))
+                }
+                rows={4}
+                disabled={busy || digesting}
+                placeholder="What this page appears to be…"
+              />
+            </label>
+            {entityDraft.candidateCount > 0 ? (
+              <p className="field-hint">
+                {entityDraft.candidateCount} presence link
+                {entityDraft.candidateCount === 1 ? '' : 's'} spotted — will scan on
+                confirm.
+              </p>
             ) : null}
             <div className="entity-draft-actions">
               <button
                 type="button"
                 className="ghost"
-                disabled={busy}
+                disabled={busy || digesting}
                 onClick={() => {
                   setDraftOpen(false)
                   setEntityDraft(emptyDraft())
+                  setDigestError(null)
                 }}
               >
                 Cancel
@@ -593,18 +486,26 @@ export default function App(): React.JSX.Element {
               <button
                 type="button"
                 className="submit-btn"
-                disabled={busy || !entityDraft.name.trim()}
-                onClick={() => void submitEntityDraft()}
+                disabled={busy || digesting || !entityDraft.name.trim()}
+                onClick={() => void confirmEntityDraft()}
               >
-                Submit
+                Confirm
               </button>
             </div>
           </div>
         ) : null}
 
+        {presenceStatus && !draftOpen ? (
+          <p className="presence-status" aria-live="polite">
+            {presenceStatus}
+          </p>
+        ) : null}
+
         <div className="entity-list">
           {visibleEntities.length === 0 && !draftOpen ? (
-            <div className="empty">Drop a link or press + to add an entity.</div>
+            <div className="empty">
+              Open a page, then press + to capture it as an entity.
+            </div>
           ) : (
             visibleEntities.map((entity) => {
               const isRenaming = renamingId === entity.id

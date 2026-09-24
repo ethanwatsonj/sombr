@@ -45,6 +45,24 @@ export interface NavState {
   isLoading: boolean
 }
 
+export interface PresenceLink {
+  url: string
+  label: string
+}
+
+export interface PageDigest {
+  url: string
+  title: string
+  byline: string
+  name: string
+  type: EntityType | null
+  summary: string
+  linkUrl: string
+  linkLabel: string
+  candidateLinks: PresenceLink[]
+  mode: 'heuristic' | 'gemini'
+}
+
 const api = {
   notesLoad: (): Promise<NotesStore> => ipcRenderer.invoke('notes:load'),
   notesAdd: (
@@ -66,6 +84,14 @@ const api = {
     links?: EntityLink[]
     archived?: boolean
   }): Promise<EntitiesStore> => ipcRenderer.invoke('entities:update', payload),
+  entitiesCollectPresence: (payload: {
+    entityId: string
+    seedUrl?: string
+  }): Promise<{
+    store: EntitiesStore
+    added: PresenceLink[]
+    scannedUrl: string
+  }> => ipcRenderer.invoke('entities:collect-presence', payload),
   navGo: (url: string): Promise<void> => ipcRenderer.invoke('nav:go', url),
   navBack: (): Promise<void> => ipcRenderer.invoke('nav:back'),
   navForward: (): Promise<void> => ipcRenderer.invoke('nav:forward'),
@@ -87,6 +113,9 @@ const api = {
       }
     | { ok: false; error: string; title: string; url: string }
   > => ipcRenderer.invoke('page:reader'),
+  pageDigest: (): Promise<
+    { ok: true; digest: PageDigest } | { ok: false; error: string }
+  > => ipcRenderer.invoke('page:digest'),
   pageCapture: (mode: 'page' | 'selection'): Promise<NotesStore> =>
     ipcRenderer.invoke('page:capture', mode),
   agentRun: (payload: {

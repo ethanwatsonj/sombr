@@ -338,10 +338,6 @@ select {
   position: relative;
 }
 
-.entities-column.drop-active {
-  background: #f5f5f5;
-}
-
 .entities-header {
   display: flex;
   align-items: center;
@@ -387,18 +383,6 @@ select {
   cursor: default;
 }
 
-.drop-affordance {
-  margin: 0 12px 8px;
-  padding: 18px 12px;
-  border: 1px dashed #a3a3a3;
-  border-radius: 8px;
-  text-align: center;
-  font-size: 12px;
-  color: var(--muted);
-  background: rgba(255, 255, 255, 0.7);
-  pointer-events: none;
-}
-
 .entity-draft {
   margin: 0 10px 8px;
   padding: 10px;
@@ -409,12 +393,35 @@ select {
   flex-direction: column;
   gap: 8px;
   flex-shrink: 0;
+  max-height: 55%;
+  overflow: auto;
 }
 
 .entity-draft-title {
   font-size: 12px;
   font-weight: 560;
   color: var(--text);
+}
+
+.draft-error {
+  margin: 0;
+  font-size: 11px;
+  color: #b91c1c;
+  line-height: 1.4;
+}
+
+.draft-source {
+  word-break: break-word;
+}
+
+.presence-status {
+  margin: 0 12px 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--hover);
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.4;
 }
 
 .entity-draft .field {
