@@ -1,6 +1,6 @@
-# Browser Notes POC
+# Sombr
 
-Electron macOS POC: browse the live web beside a messaging-style notes thread, flip into Safari-like Reader, capture clips locally, and ask a thin agent to summarize / outline / draft.
+Electron macOS app: browse the live web beside a messaging-style notes thread, flip into Safari-like Reader, capture clips locally, and ask a thin agent to summarize / outline / draft.
 
 **Design system work is deferred** until this interaction loop is proven.
 
@@ -15,7 +15,7 @@ Electron macOS POC: browse the live web beside a messaging-style notes thread, f
 ## Run (macOS)
 
 ```bash
-cd ~/Documents/GitHub/browser-notes-poc
+cd ~/Documents/GitHub/sombr
 npm install
 npm run dev
 ```
@@ -40,4 +40,4 @@ When the loop feels right: tokens, typography, messaging components, Reader typo
 
 ## GitHub
 
-https://github.com/ethanwatsonj/browser-notes-poc
+https://github.com/ethanwatsonj/sombr

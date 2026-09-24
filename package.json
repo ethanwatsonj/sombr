@@ -1,7 +1,7 @@
 {
-  "name": "browser-notes-poc",
+  "name": "sombr",
   "version": "0.1.0",
-  "description": "Electron POC: hybrid browser + messaging-style notes with Reader and a thin agent",
+  "description": "Sombr — hybrid browser + messaging-style notes with Reader and a thin agent",
   "main": "./out/main/index.js",
   "author": "Ethan Watson",
   "license": "MIT",
