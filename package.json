@@ -7,9 +7,10 @@
   "author": "Ethan Watson",
   "license": "MIT",
   "scripts": {
-    "dev": "electron-vite dev",
+    "dev": "bash scripts/patch-electron-name.sh && electron-vite dev",
     "build": "electron-vite build",
     "preview": "electron-vite preview",
+    "postinstall": "bash scripts/patch-electron-name.sh",
     "typecheck": "tsc --noEmit -p tsconfig.node.json --composite false && tsc --noEmit -p tsconfig.web.json --composite false"
   },
   "build": {
