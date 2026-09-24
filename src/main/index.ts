@@ -60,7 +60,6 @@ const NOTES_FILE = 'notes-thread.json'
 const ENTITIES_FILE = 'entities.json'
 const DEFAULT_URL = 'https://example.com/'
 const ENTITIES_WIDTH = 240
-const NOTES_WIDTH = 360
 const CHROME_HEIGHT = 52
 
 let mainWindow: BrowserWindow | null = null
@@ -150,8 +149,7 @@ async function saveEntities(store: EntitiesStore): Promise<void> {
 function layoutBrowserView(): void {
   if (!mainWindow || !browserView) return
   const [width, height] = mainWindow.getContentSize()
-  const sideWidth = ENTITIES_WIDTH + NOTES_WIDTH
-  const browserWidth = Math.max(320, width - sideWidth)
+  const browserWidth = Math.max(320, width - ENTITIES_WIDTH)
   browserView.setBounds({
     x: ENTITIES_WIDTH,
     y: CHROME_HEIGHT,

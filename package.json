@@ -2,7 +2,7 @@
   "name": "sombr",
   "productName": "Sombr",
   "version": "0.1.0",
-  "description": "Sombr — hybrid browser + messaging-style notes with Reader and a thin agent",
+  "description": "Sombr — hybrid browser + entities library with Reader and tab digest capture",
   "main": "./out/main/index.js",
   "author": "Ethan Watson",
   "license": "MIT",

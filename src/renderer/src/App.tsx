@@ -5,8 +5,6 @@ import type {
   EntityLink,
   EntityType,
   EntitiesStore,
-  NoteMessage,
-  NotesStore,
   NavState,
   PageDigest
 } from '../../preload/index'
@@ -30,14 +28,6 @@ type EntityDraft = {
   pageTitle: string
   digestMode: 'heuristic' | 'gemini' | null
   candidateCount: number
-}
-
-function formatTime(iso: string): string {
-  try {
-    return new Date(iso).toLocaleString()
-  } catch {
-    return iso
-  }
 }
 
 function typeLabel(type: EntityType | null): string {
@@ -87,7 +77,6 @@ export default function App(): React.JSX.Element {
     isLoading: false
   })
   const [urlDraft, setUrlDraft] = useState(nav.url)
-  const [store, setStore] = useState<NotesStore>({ messages: [] })
   const [entitiesStore, setEntitiesStore] = useState<EntitiesStore>({ entities: [] })
   const [selectedEntityId, setSelectedEntityId] = useState<string | null>(null)
   const [renamingId, setRenamingId] = useState<string | null>(null)
@@ -99,32 +88,23 @@ export default function App(): React.JSX.Element {
   const [presenceStatus, setPresenceStatus] = useState<string | null>(null)
   const [linkUrl, setLinkUrl] = useState('')
   const [linkLabel, setLinkLabel] = useState('')
-  const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
-  const [agentMode, setAgentMode] = useState('offline stub')
   const [readerOpen, setReaderOpen] = useState(false)
   const [reader, setReader] = useState<ReaderState>(null)
-  const threadEnd = useRef<HTMLDivElement>(null)
   const renameInputRef = useRef<HTMLInputElement>(null)
   const draftNameRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
-    void window.browserNotes.notesLoad().then(setStore)
     void window.browserNotes.entitiesLoad().then(setEntitiesStore)
     void window.browserNotes.navGetState().then((s) => {
       setNav(s)
       setUrlDraft(s.url)
     })
-    void window.browserNotes.agentStatus().then((s) => setAgentMode(s.mode))
     return window.browserNotes.onNavState((s) => {
       setNav(s)
       setUrlDraft(s.url)
     })
   }, [])
-
-  useEffect(() => {
-    threadEnd.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [store.messages.length])
 
   useEffect(() => {
     if (renamingId) renameInputRef.current?.focus()
@@ -173,43 +153,6 @@ export default function App(): React.JSX.Element {
         })
       }
       setReaderOpen(true)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function capture(mode: 'page' | 'selection'): Promise<void> {
-    setBusy(true)
-    try {
-      setStore(await window.browserNotes.pageCapture(mode))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function sendNote(): Promise<void> {
-    const body = draft.trim()
-    if (!body) return
-    setBusy(true)
-    try {
-      const next = await window.browserNotes.notesAdd({ kind: 'user', body })
-      setStore(next)
-      setDraft('')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function runAgent(mode: 'summarize' | 'outline' | 'draft'): Promise<void> {
-    setBusy(true)
-    try {
-      const result = await window.browserNotes.agentRun({
-        mode,
-        prompt: draft.trim()
-      })
-      setStore(result.store)
-      setAgentMode(result.agentMode)
-      if (mode === 'draft') setDraft('')
     } finally {
       setBusy(false)
     }
@@ -357,18 +300,6 @@ export default function App(): React.JSX.Element {
     await patchEntity(selectedEntity.id, {
       links: selectedEntity.links.filter((l) => l.id !== linkId)
     })
-  }
-
-  function renderMessage(msg: NoteMessage): React.JSX.Element {
-    return (
-      <article key={msg.id} className={`msg ${msg.kind}`}>
-        <div className="msg-kind">{msg.kind.toUpperCase()}</div>
-        {msg.title ? <div className="msg-title">{msg.title}</div> : null}
-        {msg.url ? <div className="msg-url">{msg.url}</div> : null}
-        <div className="msg-body">{msg.body}</div>
-        <div className="msg-time">{formatTime(msg.createdAt)}</div>
-      </article>
-    )
   }
 
   return (
@@ -649,68 +580,6 @@ export default function App(): React.JSX.Element {
           </div>
         ) : null}
       </section>
-
-      <aside className="notes-column">
-        <header className="notes-header">
-          <h2>Notes</h2>
-          <p>
-            {selectedEntity
-              ? `Global thread · space for ${selectedEntity.name} later`
-              : 'Single space · local JSON · messaging-style'}
-          </p>
-        </header>
-
-        <div className="thread">
-          {store.messages.length === 0 ? (
-            <div className="empty">
-              Capture a page or write a note to start the thread.
-            </div>
-          ) : (
-            store.messages.map(renderMessage)
-          )}
-          <div ref={threadEnd} />
-        </div>
-
-        <div className="composer">
-          <div className="actions">
-            <button type="button" disabled={busy} onClick={() => void capture('page')}>
-              Capture page
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void capture('selection')}
-            >
-              Capture selection
-            </button>
-            <button type="button" disabled={busy} onClick={() => void runAgent('summarize')}>
-              Summarize
-            </button>
-            <button type="button" disabled={busy} onClick={() => void runAgent('outline')}>
-              Outline
-            </button>
-            <button type="button" disabled={busy} onClick={() => void runAgent('draft')}>
-              Draft note
-            </button>
-          </div>
-          <textarea
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            placeholder="Write a note or a draft tone/prompt for the agent..."
-          />
-          <div className="composer-row">
-            <span className="agent-status">Agent: {agentMode}</span>
-            <button
-              type="button"
-              className="send"
-              disabled={busy || !draft.trim()}
-              onClick={() => void sendNote()}
-            >
-              Send note
-            </button>
-          </div>
-        </div>
-      </aside>
     </div>
   )
 }
