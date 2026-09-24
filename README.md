@@ -1,6 +1,6 @@
 # Sombr
 
-Electron macOS app: browse the live web beside an entities library (people / projects / areas), flip into Safari-like Reader, and capture the current tab into an entity with a lightweight presence scan.
+Electron macOS app: browse the live web beside an entities library (people / projects / areas), flip into Safari-like Reader, and capture the current tab into an entity with a lightweight presence scan. Selecting an entity opens a full-pane dossier with an AI (or heuristic) profile.
 
 **Design system work is deferred** until this interaction loop is proven.
 
@@ -11,6 +11,7 @@ Electron macOS app: browse the live web beside an entities library (people / pro
 - Mozilla Readability + DOMPurify for Reader
 - Entities as JSON under Electron `userData` (`entities.json`); legacy notes JSON may still exist on disk but is not shown in the UI
 - Entity capture digest: heuristic from URL + title + Readability/meta; optional Gemini when `GEMINI_API_KEY` is set
+- Entity dossier profile: Gemini when keyed, else heuristic from capture digest + links (cached on the entity; Refresh to regenerate)
 - Optional agent HTTP when `OPENAI_API_KEY` is set (data layer retained; no persistent notes sidebar)
 
 ## Run (macOS)
@@ -21,21 +22,21 @@ npm install
 npm run dev
 ```
 
-Optional agent / digest env:
+Optional agent / digest / dossier env:
 
 ```bash
 export OPENAI_API_KEY=...
 export OPENAI_BASE_URL=https://api.openai.com/v1   # or local gateway
 export OPENAI_MODEL=gpt-4o-mini
-export GEMINI_API_KEY=...
+export GEMINI_API_KEY=...                          # Google AI Studio
+export GEMINI_MODEL=gemini-2.0-flash
 npm run dev
 ```
 
 ## Layout
 
 - **Left (~240px):** Entities — **+** digests the current BrowserView tab into a capture draft (name / type / link / breakdown) → Confirm creates the entity and runs a lightweight presence scan
-- **Center (flex):** traffic-lights-only title bar (`hiddenInset`), address chrome, Reader, live page (BrowserView)
-- Entity detail lives in the left column when an entity is selected
+- **Center (flex):** traffic-lights-only title bar (`hiddenInset`), address chrome, Reader, live page (BrowserView). Selecting an entity **replaces** the browser with a full dossier page (BrowserView hidden). Use **Browser** in the chrome (or ← Browser on the page) to return.
 
 macOS menu bar app name is **Sombr** (`app.setName` + `productName`). Geist near-black chrome.
 

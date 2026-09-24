@@ -23,6 +23,15 @@ export interface EntityLink {
   label: string
 }
 
+export interface EntityAiProfile {
+  blurb: string
+  facts: string[]
+  presence: string[]
+  mode: 'gemini' | 'heuristic'
+  generatedAt: string
+  error?: string
+}
+
 export interface Entity {
   id: string
   name: string
@@ -32,6 +41,7 @@ export interface Entity {
   archived: boolean
   createdAt: string
   updatedAt: string
+  aiProfile?: EntityAiProfile | null
 }
 
 export interface EntitiesStore {
@@ -83,6 +93,7 @@ const api = {
     description?: string
     links?: EntityLink[]
     archived?: boolean
+    aiProfile?: EntityAiProfile | null
   }): Promise<EntitiesStore> => ipcRenderer.invoke('entities:update', payload),
   entitiesCollectPresence: (payload: {
     entityId: string
@@ -92,6 +103,18 @@ const api = {
     added: PresenceLink[]
     scannedUrl: string
   }> => ipcRenderer.invoke('entities:collect-presence', payload),
+  entitiesProfile: (payload: {
+    entityId: string
+    force?: boolean
+  }): Promise<{
+    store: EntitiesStore
+    profile: EntityAiProfile
+    geminiConfigured: boolean
+  }> => ipcRenderer.invoke('entities:profile', payload),
+  geminiStatus: (): Promise<{ configured: boolean; model: string }> =>
+    ipcRenderer.invoke('gemini:status'),
+  browserSetVisible: (visible: boolean): Promise<{ visible: boolean }> =>
+    ipcRenderer.invoke('browser:set-visible', visible),
   navGo: (url: string): Promise<void> => ipcRenderer.invoke('nav:go', url),
   navBack: (): Promise<void> => ipcRenderer.invoke('nav:back'),
   navForward: (): Promise<void> => ipcRenderer.invoke('nav:forward'),

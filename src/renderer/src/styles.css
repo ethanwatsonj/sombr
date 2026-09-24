@@ -276,8 +276,7 @@ select {
   font-size: 12px;
 }
 
-.entity-draft .field > span,
-.entity-detail .field > span {
+.entity-draft .field > span {
   color: var(--muted);
   font-size: 11px;
   font-weight: 500;
@@ -285,10 +284,7 @@ select {
 
 .entity-draft input,
 .entity-draft select,
-.entity-draft textarea,
-.entity-detail input,
-.entity-detail select,
-.entity-detail textarea {
+.entity-draft textarea {
   width: 100%;
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -297,8 +293,7 @@ select {
   color: var(--text);
 }
 
-.entity-draft textarea,
-.entity-detail textarea {
+.entity-draft textarea {
   resize: vertical;
   min-height: 56px;
 }
@@ -382,36 +377,275 @@ select {
   font-weight: 500;
 }
 
-.entity-detail {
-  border-top: 1px solid var(--border);
-  padding: 10px 12px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  max-height: 48%;
-  overflow: auto;
-  flex-shrink: 0;
-  background: #fff;
-}
-
-.entity-detail-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 12px;
-}
-
-.entity-detail .field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 12px;
-}
-
 .field-hint {
   margin: 0;
   font-size: 11px;
   color: var(--muted);
+}
+
+.chrome-entity-label {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text);
+  padding: 0 8px;
+}
+
+/* —— Entity dossier (main pane) —— */
+
+.entity-page {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background:
+    radial-gradient(1200px 400px at 10% -10%, #f0f0f0 0%, transparent 55%),
+    var(--bg);
+}
+
+.entity-dossier {
+  max-width: 44rem;
+  margin: 0 auto;
+  padding: 28px 32px 64px;
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+
+.entity-dossier-header {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.entity-dossier-kicker {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.entity-type-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 4px;
+  background: var(--selected);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 560;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.entity-dossier-title {
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  font-size: 34px;
+  font-weight: 560;
+  letter-spacing: -0.03em;
+  line-height: 1.15;
+  color: var(--text);
+}
+
+.entity-dossier-title:focus {
+  outline: none;
+}
+
+.entity-type-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.entity-type-field select {
+  height: 28px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0 8px;
+  background: #fff;
+  color: var(--text);
+}
+
+.entity-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.entity-section h3 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 560;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.entity-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.entity-primary-links {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.entity-primary-link {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  text-align: left;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fff;
+  cursor: pointer;
+  color: inherit;
+}
+
+.entity-primary-link:hover {
+  background: var(--hover);
+}
+
+.entity-primary-link .link-label {
+  font-size: 12px;
+  font-weight: 560;
+}
+
+.link-url-text {
+  font-size: 12px;
+  color: var(--muted);
+  word-break: break-all;
+}
+
+.entity-blurb {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.55;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+
+.entity-facts {
+  margin: 0;
+  padding-left: 1.15rem;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text);
+}
+
+.entity-profile-meta {
+  margin: 4px 0 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.entity-profile-warn {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: #9a3412;
+  line-height: 1.4;
+}
+
+.entity-key-cta {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  background: #fff;
+}
+
+.entity-key-cta p {
+  margin: 0 0 8px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.entity-key-cta code {
+  font-size: 11px;
+  color: var(--text);
+}
+
+.entity-key-snippet {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: var(--hover);
+  font-size: 11px;
+  line-height: 1.5;
+  overflow: auto;
+  color: var(--text);
+}
+
+.entity-state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fff;
+}
+
+.entity-state-loading {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.entity-state-error {
+  color: #b91c1c;
+  font-size: 13px;
+}
+
+.entity-state-error p {
+  margin: 0;
+}
+
+.entity-digest-input {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: #fff;
+  color: var(--text);
+  resize: vertical;
+  min-height: 72px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.entity-page-links {
+  margin-top: 0;
+}
+
+.entity-dossier-footer {
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
 }
 
 .link-list {
@@ -463,6 +697,16 @@ select {
   margin-top: 4px;
 }
 
+.link-add input {
+  width: 100%;
+  height: 28px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0 8px;
+  background: #fff;
+  color: var(--text);
+}
+
 .link-add button {
   height: 28px;
   border: 1px solid var(--border);
@@ -497,9 +741,20 @@ button.ghost:hover {
   background: #fff;
   cursor: pointer;
   font-size: 12px;
+  padding: 0 12px;
 }
 
 .archive-btn:disabled {
   opacity: 0.45;
   cursor: default;
+}
+
+@media (max-width: 900px) {
+  .entity-dossier {
+    padding: 20px 16px 48px;
+  }
+
+  .entity-dossier-title {
+    font-size: 28px;
+  }
 }

@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useMemo, useRef, useState } from 'react'
 import DOMPurify from 'dompurify'
 import type {
   Entity,
+  EntityAiProfile,
   EntityLink,
   EntityType,
   EntitiesStore,
@@ -29,6 +30,12 @@ type EntityDraft = {
   digestMode: 'heuristic' | 'gemini' | null
   candidateCount: number
 }
+
+type ProfileUiState =
+  | { status: 'idle' }
+  | { status: 'loading' }
+  | { status: 'ready'; profile: EntityAiProfile; geminiConfigured: boolean }
+  | { status: 'error'; message: string; profile?: EntityAiProfile | null }
 
 function typeLabel(type: EntityType | null): string {
   if (type === 'person') return 'Person'
@@ -69,6 +76,14 @@ const emptyDraft = (): EntityDraft => ({
   candidateCount: 0
 })
 
+function formatGeneratedAt(iso: string): string {
+  try {
+    return new Date(iso).toLocaleString()
+  } catch {
+    return iso
+  }
+}
+
 export default function App(): React.JSX.Element {
   const [nav, setNav] = useState<NavState>({
     url: 'https://example.com/',
@@ -91,8 +106,13 @@ export default function App(): React.JSX.Element {
   const [busy, setBusy] = useState(false)
   const [readerOpen, setReaderOpen] = useState(false)
   const [reader, setReader] = useState<ReaderState>(null)
+  const [profileUi, setProfileUi] = useState<ProfileUiState>({ status: 'idle' })
+  const [geminiConfigured, setGeminiConfigured] = useState(false)
   const renameInputRef = useRef<HTMLInputElement>(null)
   const draftNameRef = useRef<HTMLInputElement>(null)
+  const profileRequestRef = useRef(0)
+
+  const entityPageOpen = Boolean(selectedEntityId) && !draftOpen
 
   useEffect(() => {
     void window.browserNotes.entitiesLoad().then(setEntitiesStore)
@@ -100,6 +120,7 @@ export default function App(): React.JSX.Element {
       setNav(s)
       setUrlDraft(s.url)
     })
+    void window.browserNotes.geminiStatus().then((s) => setGeminiConfigured(s.configured))
     return window.browserNotes.onNavState((s) => {
       setNav(s)
       setUrlDraft(s.url)
@@ -119,6 +140,14 @@ export default function App(): React.JSX.Element {
     }
   }, [draftOpen, digesting])
 
+  // Hide BrowserView while the entity dossier occupies the main pane.
+  useEffect(() => {
+    void window.browserNotes.browserSetVisible(!entityPageOpen)
+    return () => {
+      void window.browserNotes.browserSetVisible(true)
+    }
+  }, [entityPageOpen])
+
   const visibleEntities = useMemo(
     () => entitiesStore.entities.filter((e) => !e.archived),
     [entitiesStore.entities]
@@ -127,14 +156,65 @@ export default function App(): React.JSX.Element {
   const selectedEntity =
     entitiesStore.entities.find((e) => e.id === selectedEntityId) ?? null
 
+  async function loadEntityProfile(entityId: string, force = false): Promise<void> {
+    const req = ++profileRequestRef.current
+    setProfileUi({ status: 'loading' })
+    try {
+      const result = await window.browserNotes.entitiesProfile({ entityId, force })
+      if (req !== profileRequestRef.current) return
+      setEntitiesStore(result.store)
+      setGeminiConfigured(result.geminiConfigured)
+      setProfileUi({
+        status: 'ready',
+        profile: result.profile,
+        geminiConfigured: result.geminiConfigured
+      })
+    } catch (err) {
+      if (req !== profileRequestRef.current) return
+      const msg = err instanceof Error ? err.message : String(err)
+      const cached =
+        entitiesStore.entities.find((e) => e.id === entityId)?.aiProfile ?? null
+      setProfileUi({ status: 'error', message: msg, profile: cached })
+    }
+  }
+
+  useEffect(() => {
+    if (!selectedEntityId || draftOpen) {
+      setProfileUi({ status: 'idle' })
+      return
+    }
+    const entity = entitiesStore.entities.find((e) => e.id === selectedEntityId)
+    if (!entity) return
+    if (entity.aiProfile?.blurb) {
+      setProfileUi({
+        status: 'ready',
+        profile: entity.aiProfile,
+        geminiConfigured
+      })
+      return
+    }
+    void loadEntityProfile(selectedEntityId, false)
+    // Only re-fetch when selection changes; store updates after profile save shouldn't loop.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedEntityId, draftOpen])
+
   async function submitUrl(e: FormEvent): Promise<void> {
     e.preventDefault()
+    setSelectedEntityId(null)
     setReaderOpen(false)
     setReader(null)
+    await window.browserNotes.browserSetVisible(true)
     await window.browserNotes.navGo(urlDraft)
   }
 
+  function returnToBrowser(): void {
+    setSelectedEntityId(null)
+    setProfileUi({ status: 'idle' })
+    void window.browserNotes.browserSetVisible(true)
+  }
+
   async function toggleReader(): Promise<void> {
+    if (entityPageOpen) returnToBrowser()
     if (readerOpen) {
       setReaderOpen(false)
       return
@@ -166,6 +246,7 @@ export default function App(): React.JSX.Element {
     setDigesting(true)
     setEntityDraft(emptyDraft())
     setBusy(true)
+    void window.browserNotes.browserSetVisible(true)
     try {
       const result = await window.browserNotes.pageDigest()
       if (!result.ok) {
@@ -241,6 +322,8 @@ export default function App(): React.JSX.Element {
         const msg = err instanceof Error ? err.message : String(err)
         setPresenceStatus(`Presence scan skipped: ${msg}`)
       }
+      // Build dossier after presence so the digest includes scan notes/links.
+      await loadEntityProfile(created.id, true)
     } finally {
       setBusy(false)
     }
@@ -286,7 +369,7 @@ export default function App(): React.JSX.Element {
       ...selectedEntity.links,
       {
         id: crypto.randomUUID(),
-        url,
+        url: normalizeUrl(url) || url,
         label: linkLabel.trim()
       }
     ]
@@ -300,6 +383,13 @@ export default function App(): React.JSX.Element {
     await patchEntity(selectedEntity.id, {
       links: selectedEntity.links.filter((l) => l.id !== linkId)
     })
+  }
+
+  function selectEntity(id: string): void {
+    setDraftOpen(false)
+    setReaderOpen(false)
+    setReader(null)
+    setSelectedEntityId(id)
   }
 
   return (
@@ -445,10 +535,7 @@ export default function App(): React.JSX.Element {
                   key={entity.id}
                   className={`entity-row${selectedEntityId === entity.id ? ' selected' : ''}`}
                   onClick={() => {
-                    if (!isRenaming) {
-                      setSelectedEntityId(entity.id)
-                      setDraftOpen(false)
-                    }
+                    if (!isRenaming) selectEntity(entity.id)
                   }}
                   onDoubleClick={() => {
                     setRenamingId(entity.id)
@@ -487,11 +574,79 @@ export default function App(): React.JSX.Element {
             })
           )}
         </div>
+      </aside>
 
-        {selectedEntity && !draftOpen ? (
-          <EntityDetail
+      <section className="browser-column">
+        <div className="chrome">
+          {entityPageOpen ? (
+            <>
+              <button type="button" className="primary" onClick={returnToBrowser}>
+                Browser
+              </button>
+              <div className="chrome-entity-label" title={selectedEntity?.name}>
+                {selectedEntity?.name || 'Entity'}
+              </div>
+              <button
+                type="button"
+                disabled={busy || profileUi.status === 'loading' || !selectedEntity}
+                onClick={() => {
+                  if (selectedEntity) void loadEntityProfile(selectedEntity.id, true)
+                }}
+              >
+                Refresh
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                disabled={!nav.canGoBack}
+                onClick={() => void window.browserNotes.navBack()}
+                aria-label="Back"
+              >
+                ←
+              </button>
+              <button
+                type="button"
+                disabled={!nav.canGoForward}
+                onClick={() => void window.browserNotes.navForward()}
+                aria-label="Forward"
+              >
+                →
+              </button>
+              <button
+                type="button"
+                onClick={() => void window.browserNotes.navReload()}
+                aria-label="Reload"
+              >
+                ↻
+              </button>
+              <form className="url-form" onSubmit={(e) => void submitUrl(e)}>
+                <input
+                  value={urlDraft}
+                  onChange={(e) => setUrlDraft(e.target.value)}
+                  spellCheck={false}
+                  aria-label="Address"
+                />
+              </form>
+              <button
+                type="button"
+                className={readerOpen ? 'primary' : undefined}
+                disabled={busy}
+                onClick={() => void toggleReader()}
+              >
+                Reader
+              </button>
+            </>
+          )}
+        </div>
+
+        {entityPageOpen && selectedEntity ? (
+          <EntityPage
             entity={selectedEntity}
             busy={busy}
+            profileUi={profileUi}
+            geminiConfigured={geminiConfigured}
             linkUrl={linkUrl}
             linkLabel={linkLabel}
             onLinkUrl={setLinkUrl}
@@ -503,90 +658,58 @@ export default function App(): React.JSX.Element {
             }
             onAddLink={() => void addLink()}
             onRemoveLink={(id) => void removeLink(id)}
+            onOpenLink={(url) => {
+              returnToBrowser()
+              void window.browserNotes.navGo(url)
+            }}
             onArchive={() =>
               void patchEntity(selectedEntity.id, {
                 archived: !selectedEntity.archived
+              }).then(() => {
+                if (!selectedEntity.archived) returnToBrowser()
               })
             }
-            onClose={() => setSelectedEntityId(null)}
+            onRefresh={() => void loadEntityProfile(selectedEntity.id, true)}
+            onBack={returnToBrowser}
           />
-        ) : null}
-      </aside>
-
-      <section className="browser-column">
-        <div className="chrome">
-          <button
-            type="button"
-            disabled={!nav.canGoBack}
-            onClick={() => void window.browserNotes.navBack()}
-            aria-label="Back"
-          >
-            ←
-          </button>
-          <button
-            type="button"
-            disabled={!nav.canGoForward}
-            onClick={() => void window.browserNotes.navForward()}
-            aria-label="Forward"
-          >
-            →
-          </button>
-          <button
-            type="button"
-            onClick={() => void window.browserNotes.navReload()}
-            aria-label="Reload"
-          >
-            ↻
-          </button>
-          <form className="url-form" onSubmit={(e) => void submitUrl(e)}>
-            <input
-              value={urlDraft}
-              onChange={(e) => setUrlDraft(e.target.value)}
-              spellCheck={false}
-              aria-label="Address"
-            />
-          </form>
-          <button
-            type="button"
-            className={readerOpen ? 'primary' : undefined}
-            disabled={busy}
-            onClick={() => void toggleReader()}
-          >
-            Reader
-          </button>
-        </div>
-        <div className={`browser-slot${nav.isLoading ? ' loading' : ''}`} />
-        {readerOpen && reader ? (
-          <div className="reader-pane">
-            {'error' in reader ? (
-              <div className="reader-error">
-                <strong>{reader.title || 'Reader'}</strong>
-                <p>{reader.error}</p>
-                <p className="reader-meta">{reader.url}</p>
+        ) : (
+          <>
+            <div className={`browser-slot${nav.isLoading ? ' loading' : ''}`} />
+            {readerOpen && reader ? (
+              <div className="reader-pane">
+                {'error' in reader ? (
+                  <div className="reader-error">
+                    <strong>{reader.title || 'Reader'}</strong>
+                    <p>{reader.error}</p>
+                    <p className="reader-meta">{reader.url}</p>
+                  </div>
+                ) : (
+                  <>
+                    <h1>{reader.title}</h1>
+                    <div className="reader-meta">
+                      {reader.byline ? `${reader.byline} · ` : null}
+                      {reader.url}
+                    </div>
+                    <div
+                      className="reader-body"
+                      dangerouslySetInnerHTML={{ __html: reader.contentHtml }}
+                    />
+                  </>
+                )}
               </div>
-            ) : (
-              <>
-                <h1>{reader.title}</h1>
-                <div className="reader-meta">
-                  {reader.byline ? `${reader.byline} · ` : null}
-                  {reader.url}
-                </div>
-                <div
-                  className="reader-body"
-                  dangerouslySetInnerHTML={{ __html: reader.contentHtml }}
-                />
-              </>
-            )}
-          </div>
-        ) : null}
+            ) : null}
+          </>
+        )}
       </section>
     </div>
   )
 }
 
-function EntityDetail(props: {
+function EntityPage(props: {
   entity: Entity
   busy: boolean
+  profileUi: ProfileUiState
+  geminiConfigured: boolean
   linkUrl: string
   linkLabel: string
   onLinkUrl: (v: string) => void
@@ -596,12 +719,16 @@ function EntityDetail(props: {
   onDescription: (description: string) => void
   onAddLink: () => void
   onRemoveLink: (id: string) => void
+  onOpenLink: (url: string) => void
   onArchive: () => void
-  onClose: () => void
+  onRefresh: () => void
+  onBack: () => void
 }): React.JSX.Element {
   const {
     entity,
     busy,
+    profileUi,
+    geminiConfigured,
     linkUrl,
     linkLabel,
     onLinkUrl,
@@ -611,8 +738,10 @@ function EntityDetail(props: {
     onDescription,
     onAddLink,
     onRemoveLink,
+    onOpenLink,
     onArchive,
-    onClose
+    onRefresh,
+    onBack
   } = props
   const [nameDraft, setNameDraft] = useState(entity.name)
   const [descDraft, setDescDraft] = useState(entity.description)
@@ -622,113 +751,259 @@ function EntityDetail(props: {
     setDescDraft(entity.description)
   }, [entity.id, entity.name, entity.description])
 
+  const profile: EntityAiProfile | null | undefined =
+    profileUi.status === 'ready'
+      ? profileUi.profile
+      : profileUi.status === 'error'
+        ? profileUi.profile
+        : entity.aiProfile
+
+  const primaryLinks = entity.links.slice(0, 3)
+  const loading = profileUi.status === 'loading'
+
   return (
-    <div className="entity-detail">
-      <div className="entity-detail-top">
-        <strong>Detail</strong>
-        <button type="button" className="ghost" onClick={onClose}>
-          Close
-        </button>
-      </div>
+    <div className="entity-page">
+      <article className="entity-dossier">
+        <header className="entity-dossier-header">
+          <div className="entity-dossier-kicker">
+            <span className="entity-type-pill">{typeLabel(entity.type)}</span>
+            <button type="button" className="ghost" onClick={onBack}>
+              ← Browser
+            </button>
+          </div>
+          <input
+            className="entity-dossier-title"
+            value={nameDraft}
+            onChange={(e) => setNameDraft(e.target.value)}
+            onBlur={() => {
+              const next = nameDraft.trim()
+              if (next && next !== entity.name) onRename(next)
+              else setNameDraft(entity.name)
+            }}
+            disabled={busy}
+            aria-label="Entity name"
+          />
+          <label className="entity-type-field">
+            <span>Type</span>
+            <select
+              value={entity.type ?? ''}
+              onChange={(e) => {
+                const v = e.target.value
+                onType(v === '' ? null : (v as EntityType))
+              }}
+              disabled={busy}
+            >
+              <option value="">No type</option>
+              <option value="person">Person</option>
+              <option value="project">Project</option>
+              <option value="area">Area</option>
+            </select>
+          </label>
+        </header>
 
-      <label className="field">
-        <span>Name</span>
-        <input
-          value={nameDraft}
-          onChange={(e) => setNameDraft(e.target.value)}
-          onBlur={() => {
-            const next = nameDraft.trim()
-            if (next && next !== entity.name) onRename(next)
-            else setNameDraft(entity.name)
-          }}
-          disabled={busy}
-        />
-      </label>
-
-      <label className="field">
-        <span>Type</span>
-        <select
-          value={entity.type ?? ''}
-          onChange={(e) => {
-            const v = e.target.value
-            onType(v === '' ? null : (v as EntityType))
-          }}
-          disabled={busy}
-        >
-          <option value="">No type</option>
-          <option value="person">Person</option>
-          <option value="project">Project</option>
-          <option value="area">Area</option>
-        </select>
-      </label>
-
-      <label className="field">
-        <span>Description</span>
-        <textarea
-          value={descDraft}
-          onChange={(e) => setDescDraft(e.target.value)}
-          onBlur={() => {
-            if (descDraft !== entity.description) onDescription(descDraft)
-          }}
-          rows={3}
-          disabled={busy}
-          placeholder="Optional notes about this entity…"
-        />
-      </label>
-
-      <div className="field">
-        <span>Links</span>
-        {entity.links.length === 0 ? (
-          <p className="field-hint">No links yet.</p>
-        ) : (
-          <ul className="link-list">
-            {entity.links.map((link) => (
-              <li key={link.id}>
-                <div className="link-meta">
-                  <span className="link-label">{link.label || 'Link'}</span>
+        <section className="entity-section">
+          <h3>Primary links</h3>
+          {primaryLinks.length === 0 ? (
+            <p className="field-hint">No links yet — add one below or capture a tab.</p>
+          ) : (
+            <ul className="entity-primary-links">
+              {primaryLinks.map((link) => (
+                <li key={link.id}>
                   <button
                     type="button"
-                    className="link-url"
-                    title={link.url}
-                    onClick={() => void window.browserNotes.navGo(link.url)}
+                    className="entity-primary-link"
+                    onClick={() => onOpenLink(link.url)}
                   >
-                    {link.url}
+                    <span className="link-label">{link.label || 'Link'}</span>
+                    <span className="link-url-text">{link.url}</span>
                   </button>
-                </div>
-                <button
-                  type="button"
-                  className="ghost"
-                  disabled={busy}
-                  onClick={() => onRemoveLink(link.id)}
-                >
-                  Remove
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-        <div className="link-add">
-          <input
-            value={linkLabel}
-            onChange={(e) => onLinkLabel(e.target.value)}
-            placeholder="Label (optional)"
-            disabled={busy}
-          />
-          <input
-            value={linkUrl}
-            onChange={(e) => onLinkUrl(e.target.value)}
-            placeholder="https://…"
-            disabled={busy}
-          />
-          <button type="button" disabled={busy || !linkUrl.trim()} onClick={onAddLink}>
-            Add link
-          </button>
-        </div>
-      </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
 
-      <button type="button" className="archive-btn" disabled={busy} onClick={onArchive}>
-        {entity.archived ? 'Unarchive' : 'Archive'}
-      </button>
+        <section className="entity-section">
+          <div className="entity-section-head">
+            <h3>Profile</h3>
+            <button
+              type="button"
+              className="ghost"
+              disabled={busy || loading}
+              onClick={onRefresh}
+            >
+              {loading ? 'Refreshing…' : 'Refresh'}
+            </button>
+          </div>
+
+          {loading && !profile?.blurb ? (
+            <div className="entity-state entity-state-loading" aria-live="polite">
+              Building dossier…
+            </div>
+          ) : null}
+
+          {profileUi.status === 'error' && !profile?.blurb ? (
+            <div className="entity-state entity-state-error" role="alert">
+              <p>{profileUi.message}</p>
+              <button type="button" className="submit-btn" onClick={onRefresh}>
+                Try again
+              </button>
+            </div>
+          ) : null}
+
+          {profile?.blurb ? (
+            <div className="entity-profile">
+              <p className="entity-blurb">{profile.blurb}</p>
+              {profile.facts.length > 0 ? (
+                <ul className="entity-facts">
+                  {profile.facts.map((fact) => (
+                    <li key={fact}>{fact}</li>
+                  ))}
+                </ul>
+              ) : null}
+              <p className="entity-profile-meta">
+                {profile.mode === 'gemini' ? 'Gemini' : 'Heuristic'}
+                {profile.generatedAt
+                  ? ` · ${formatGeneratedAt(profile.generatedAt)}`
+                  : ''}
+                {loading ? ' · updating…' : ''}
+              </p>
+              {profile.error ? (
+                <p className="entity-profile-warn">{profile.error}</p>
+              ) : null}
+              {!geminiConfigured ? (
+                <div className="entity-key-cta">
+                  <p>
+                    Set <code>GEMINI_API_KEY</code> (Google AI Studio) and restart Sombr
+                    for AI dossiers. Until then, this page uses the capture digest and
+                    links.
+                  </p>
+                  <pre className="entity-key-snippet">
+                    {`export GEMINI_API_KEY=…\ncd ~/Documents/GitHub/sombr && npm run dev`}
+                  </pre>
+                </div>
+              ) : null}
+            </div>
+          ) : !loading && profileUi.status !== 'error' ? (
+            <div className="entity-state">
+              <p className="field-hint">No profile yet.</p>
+              <button type="button" className="submit-btn" onClick={onRefresh}>
+                Generate profile
+              </button>
+            </div>
+          ) : null}
+        </section>
+
+        <section className="entity-section">
+          <h3>Notable presence</h3>
+          {profile?.presence && profile.presence.length > 0 ? (
+            <ul className="entity-facts">
+              {profile.presence.map((item) => (
+                <li key={item}>{item}</li>
+              ))}
+            </ul>
+          ) : entity.links.length > 0 ? (
+            <ul className="link-list entity-page-links">
+              {entity.links.map((link) => (
+                <li key={link.id}>
+                  <div className="link-meta">
+                    <span className="link-label">{link.label || 'Link'}</span>
+                    <button
+                      type="button"
+                      className="link-url"
+                      title={link.url}
+                      onClick={() => onOpenLink(link.url)}
+                    >
+                      {link.url}
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    className="ghost"
+                    disabled={busy}
+                    onClick={() => onRemoveLink(link.id)}
+                  >
+                    Remove
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="field-hint">No socials, writing, or portfolio links yet.</p>
+          )}
+        </section>
+
+        <section className="entity-section">
+          <h3>Capture digest</h3>
+          <textarea
+            className="entity-digest-input"
+            value={descDraft}
+            onChange={(e) => setDescDraft(e.target.value)}
+            onBlur={() => {
+              if (descDraft !== entity.description) onDescription(descDraft)
+            }}
+            rows={4}
+            disabled={busy}
+            placeholder="Digest from + capture — used as AI input…"
+          />
+        </section>
+
+        <section className="entity-section">
+          <h3>All links</h3>
+          {entity.links.length === 0 ? (
+            <p className="field-hint">No links yet.</p>
+          ) : (
+            <ul className="link-list entity-page-links">
+              {entity.links.map((link) => (
+                <li key={link.id}>
+                  <div className="link-meta">
+                    <span className="link-label">{link.label || 'Link'}</span>
+                    <button
+                      type="button"
+                      className="link-url"
+                      title={link.url}
+                      onClick={() => onOpenLink(link.url)}
+                    >
+                      {link.url}
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    className="ghost"
+                    disabled={busy}
+                    onClick={() => onRemoveLink(link.id)}
+                  >
+                    Remove
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="link-add">
+            <input
+              value={linkLabel}
+              onChange={(e) => onLinkLabel(e.target.value)}
+              placeholder="Label (optional)"
+              disabled={busy}
+            />
+            <input
+              value={linkUrl}
+              onChange={(e) => onLinkUrl(e.target.value)}
+              placeholder="https://…"
+              disabled={busy}
+            />
+            <button type="button" disabled={busy || !linkUrl.trim()} onClick={onAddLink}>
+              Add link
+            </button>
+          </div>
+        </section>
+
+        <footer className="entity-dossier-footer">
+          <button type="button" className="archive-btn" disabled={busy} onClick={onArchive}>
+            {entity.archived ? 'Unarchive' : 'Archive'}
+          </button>
+        </footer>
+      </article>
     </div>
   )
 }

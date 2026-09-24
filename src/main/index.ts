@@ -41,6 +41,15 @@ export interface EntityLink {
   label: string
 }
 
+export interface EntityAiProfile {
+  blurb: string
+  facts: string[]
+  presence: string[]
+  mode: 'gemini' | 'heuristic'
+  generatedAt: string
+  error?: string
+}
+
 export interface Entity {
   id: string
   name: string
@@ -50,6 +59,7 @@ export interface Entity {
   archived: boolean
   createdAt: string
   updatedAt: string
+  aiProfile?: EntityAiProfile | null
 }
 
 interface EntitiesStore {
@@ -66,6 +76,12 @@ let mainWindow: BrowserWindow | null = null
 let browserView: BrowserView | null = null
 let currentUrl = DEFAULT_URL
 let isLoading = false
+let browserViewVisible = true
+
+function geminiApiKey(): string | undefined {
+  const key = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY
+  return key?.trim() || undefined
+}
 
 function notesPath(): string {
   return join(app.getPath('userData'), NOTES_FILE)
@@ -96,6 +112,26 @@ async function saveNotes(store: NotesStore): Promise<void> {
   await writeFile(notesPath(), JSON.stringify(store, null, 2), 'utf8')
 }
 
+function normalizeAiProfile(raw: unknown): EntityAiProfile | null {
+  if (!raw || typeof raw !== 'object') return null
+  const p = raw as Partial<EntityAiProfile>
+  const mode = p.mode === 'gemini' || p.mode === 'heuristic' ? p.mode : 'heuristic'
+  const facts = Array.isArray(p.facts)
+    ? p.facts.filter((f): f is string => typeof f === 'string').map((f) => f.trim()).filter(Boolean)
+    : []
+  const presence = Array.isArray(p.presence)
+    ? p.presence.filter((f): f is string => typeof f === 'string').map((f) => f.trim()).filter(Boolean)
+    : []
+  return {
+    blurb: typeof p.blurb === 'string' ? p.blurb.trim() : '',
+    facts,
+    presence,
+    mode,
+    generatedAt: typeof p.generatedAt === 'string' ? p.generatedAt : new Date().toISOString(),
+    error: typeof p.error === 'string' && p.error ? p.error : undefined
+  }
+}
+
 function normalizeEntity(raw: Partial<Entity> & { id: string; name: string }): Entity {
   const type = raw.type
   const validType =
@@ -111,6 +147,12 @@ function normalizeEntity(raw: Partial<Entity> & { id: string; name: string }): E
         .filter((l) => l.url)
     : []
   const now = new Date().toISOString()
+  const aiProfile =
+    raw.aiProfile === null
+      ? null
+      : raw.aiProfile !== undefined
+        ? normalizeAiProfile(raw.aiProfile)
+        : undefined
   return {
     id: raw.id,
     name: String(raw.name || '').trim() || 'Untitled',
@@ -119,7 +161,8 @@ function normalizeEntity(raw: Partial<Entity> & { id: string; name: string }): E
     links,
     archived: Boolean(raw.archived),
     createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : now,
-    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : now
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : now,
+    ...(aiProfile !== undefined ? { aiProfile } : {})
   }
 }
 
@@ -148,6 +191,11 @@ async function saveEntities(store: EntitiesStore): Promise<void> {
 
 function layoutBrowserView(): void {
   if (!mainWindow || !browserView) return
+  if (!browserViewVisible) {
+    mainWindow.setBrowserView(null)
+    return
+  }
+  mainWindow.setBrowserView(browserView)
   const [width, height] = mainWindow.getContentSize()
   const browserWidth = Math.max(320, width - ENTITIES_WIDTH)
   browserView.setBounds({
@@ -157,6 +205,11 @@ function layoutBrowserView(): void {
     height: Math.max(200, height - CHROME_HEIGHT)
   })
   browserView.setAutoResize({ width: true, height: true })
+}
+
+function setBrowserViewVisible(visible: boolean): void {
+  browserViewVisible = visible
+  layoutBrowserView()
 }
 
 function emitNavState(): void {
@@ -490,7 +543,7 @@ export interface PageDigest {
 }
 
 async function maybeGeminiRefine(digest: PageDigest, textSample: string): Promise<PageDigest> {
-  const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY
+  const apiKey = geminiApiKey()
   if (!apiKey) return digest
 
   const model = process.env.GEMINI_MODEL || 'gemini-2.0-flash'
@@ -544,6 +597,163 @@ ${textSample.slice(0, 4000)}`
     }
   } catch {
     return digest
+  }
+}
+
+function buildHeuristicProfile(entity: Entity): EntityAiProfile {
+  const typeBit =
+    entity.type === 'person'
+      ? 'Person'
+      : entity.type === 'project'
+        ? 'Project'
+        : entity.type === 'area'
+          ? 'Area'
+          : 'Untyped entity'
+
+  const desc = entity.description.trim()
+  const primary = entity.links[0]
+  const blurbParts: string[] = []
+  blurbParts.push(`${entity.name} — ${typeBit.toLowerCase()}.`)
+  if (desc) {
+    // Strip presence-scan notes for cleaner blurb seed
+    const cleanDesc = desc
+      .split(/\n+/)
+      .map((l) => l.trim())
+      .filter((l) => l && !/^Presence scan:/i.test(l))
+      .join(' ')
+      .slice(0, 360)
+    if (cleanDesc) blurbParts.push(cleanDesc)
+  } else if (primary) {
+    blurbParts.push(`Captured from ${primary.label || labelForUrl(primary.url)} (${hostOf(primary.url) || primary.url}).`)
+  } else {
+    blurbParts.push('No capture digest yet — add links or set GEMINI_API_KEY to enrich this dossier.')
+  }
+
+  const facts: string[] = []
+  facts.push(`Type: ${typeBit}`)
+  if (primary) facts.push(`Primary link: ${primary.label || labelForUrl(primary.url)} — ${primary.url}`)
+  if (entity.links.length > 1) facts.push(`${entity.links.length} links stored on this entity`)
+  if (desc) {
+    const firstLine = desc
+      .split(/\n+/)
+      .map((l) => l.trim())
+      .find((l) => l && !/^Presence scan:/i.test(l))
+    if (firstLine) facts.push(firstLine.slice(0, 180))
+  }
+  facts.push(`Created ${new Date(entity.createdAt).toLocaleDateString()}`)
+
+  const presence = entity.links.map((l) => {
+    const label = l.label || labelForUrl(l.url)
+    return `${label}: ${l.url}`
+  })
+
+  return {
+    blurb: blurbParts.join(' ').trim().slice(0, 600),
+    facts: facts.slice(0, 8),
+    presence,
+    mode: 'heuristic',
+    generatedAt: new Date().toISOString()
+  }
+}
+
+async function generateEntityAiProfile(
+  entity: Entity,
+  forceRefresh: boolean
+): Promise<{ profile: EntityAiProfile; geminiConfigured: boolean }> {
+  const geminiConfigured = Boolean(geminiApiKey())
+  if (!forceRefresh && entity.aiProfile?.blurb) {
+    return { profile: entity.aiProfile, geminiConfigured }
+  }
+
+  const heuristic = buildHeuristicProfile(entity)
+  const apiKey = geminiApiKey()
+  if (!apiKey) {
+    return {
+      profile: {
+        ...heuristic,
+        error: 'No GEMINI_API_KEY — showing heuristic dossier from capture digest and links.'
+      },
+      geminiConfigured: false
+    }
+  }
+
+  const model = process.env.GEMINI_MODEL || 'gemini-2.0-flash'
+  const linksBlock = entity.links
+    .map((l) => `- ${l.label || labelForUrl(l.url)}: ${l.url}`)
+    .join('\n')
+  const prompt = `You write a short dossier for a CRM-style entity library.
+Return ONLY compact JSON with keys:
+- blurb (string, 2-4 sentences, factual tone, no hype)
+- facts (array of 3-6 short bullet strings)
+- presence (array of short strings describing notable online presence: socials, writing, talks, apps, portfolio — only if inferable from the inputs; else empty array)
+
+Entity name: ${entity.name}
+Type: ${entity.type ?? 'unknown'}
+Capture digest / description:
+${entity.description || '(none)'}
+Links:
+${linksBlock || '(none)'}
+
+Do not invent URLs. Prefer grounded claims from the digest and link hosts/labels.`
+
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          generationConfig: { temperature: 0.25 }
+        })
+      }
+    )
+    if (!res.ok) {
+      const errText = await res.text()
+      return {
+        profile: {
+          ...heuristic,
+          error: `Gemini error ${res.status}: ${errText.slice(0, 160)}`
+        },
+        geminiConfigured: true
+      }
+    }
+    const data = (await res.json()) as {
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>
+    }
+    const text = data.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || ''
+    const jsonMatch = text.match(/\{[\s\S]*\}/)
+    if (!jsonMatch) {
+      return {
+        profile: { ...heuristic, error: 'Gemini returned no JSON — using heuristic dossier.' },
+        geminiConfigured: true
+      }
+    }
+    const parsed = JSON.parse(jsonMatch[0]) as {
+      blurb?: string
+      facts?: unknown
+      presence?: unknown
+    }
+    const facts = Array.isArray(parsed.facts)
+      ? parsed.facts.filter((f): f is string => typeof f === 'string').map((f) => f.trim()).filter(Boolean)
+      : []
+    const presence = Array.isArray(parsed.presence)
+      ? parsed.presence.filter((f): f is string => typeof f === 'string').map((f) => f.trim()).filter(Boolean)
+      : []
+    const profile: EntityAiProfile = {
+      blurb: (typeof parsed.blurb === 'string' ? parsed.blurb.trim() : '') || heuristic.blurb,
+      facts: facts.length ? facts.slice(0, 8) : heuristic.facts,
+      presence: presence.length ? presence.slice(0, 12) : heuristic.presence,
+      mode: 'gemini',
+      generatedAt: new Date().toISOString()
+    }
+    return { profile, geminiConfigured: true }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    return {
+      profile: { ...heuristic, error: `Gemini request failed: ${msg}` },
+      geminiConfigured: true
+    }
   }
 }
 
@@ -755,6 +965,7 @@ function registerIpc(): void {
         description?: string
         links?: EntityLink[]
         archived?: boolean
+        aiProfile?: EntityAiProfile | null
       }
     ) => {
       const store = await loadEntities()
@@ -769,6 +980,7 @@ function registerIpc(): void {
           payload.description !== undefined ? payload.description : prev.description,
         links: payload.links !== undefined ? payload.links : prev.links,
         archived: payload.archived !== undefined ? payload.archived : prev.archived,
+        aiProfile: payload.aiProfile !== undefined ? payload.aiProfile : prev.aiProfile,
         createdAt: prev.createdAt,
         updatedAt: new Date().toISOString()
       })
@@ -777,6 +989,36 @@ function registerIpc(): void {
       return store
     }
   )
+
+  ipcMain.handle(
+    'entities:profile',
+    async (_e, payload: { entityId: string; force?: boolean }) => {
+      const store = await loadEntities()
+      const idx = store.entities.findIndex((e) => e.id === payload.entityId)
+      if (idx === -1) throw new Error('Entity not found')
+      const entity = store.entities[idx]
+      const force = Boolean(payload.force)
+      const { profile, geminiConfigured } = await generateEntityAiProfile(entity, force)
+      const next = normalizeEntity({
+        ...entity,
+        aiProfile: profile,
+        updatedAt: new Date().toISOString()
+      })
+      store.entities[idx] = next
+      await saveEntities(store)
+      return { store, profile, geminiConfigured }
+    }
+  )
+
+  ipcMain.handle('gemini:status', async () => ({
+    configured: Boolean(geminiApiKey()),
+    model: process.env.GEMINI_MODEL || 'gemini-2.0-flash'
+  }))
+
+  ipcMain.handle('browser:set-visible', async (_e, visible: boolean) => {
+    setBrowserViewVisible(Boolean(visible))
+    return { visible: browserViewVisible }
+  })
 
   ipcMain.handle('nav:go', async (_e, url: string) => {
     if (!browserView) return
