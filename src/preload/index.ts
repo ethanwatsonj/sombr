@@ -1,0 +1,64 @@
+import { contextBridge, ipcRenderer } from 'electron'
+
+export type NoteKind = 'user' | 'clip' | 'agent'
+
+export interface NoteMessage {
+  id: string
+  kind: NoteKind
+  body: string
+  title?: string
+  url?: string
+  createdAt: string
+}
+
+export interface NotesStore {
+  messages: NoteMessage[]
+}
+
+export interface NavState {
+  url: string
+  canGoBack: boolean
+  canGoForward: boolean
+  isLoading: boolean
+}
+
+const api = {
+  notesLoad: (): Promise<NotesStore> => ipcRenderer.invoke('notes:load'),
+  notesAdd: (
+    message: Omit<NoteMessage, 'id' | 'createdAt'> &
+      Partial<Pick<NoteMessage, 'id' | 'createdAt'>>
+  ): Promise<NotesStore> => ipcRenderer.invoke('notes:add', message),
+  navGo: (url: string): Promise<void> => ipcRenderer.invoke('nav:go', url),
+  navBack: (): Promise<void> => ipcRenderer.invoke('nav:back'),
+  navForward: (): Promise<void> => ipcRenderer.invoke('nav:forward'),
+  navReload: (): Promise<void> => ipcRenderer.invoke('nav:reload'),
+  navGetState: (): Promise<NavState> => ipcRenderer.invoke('nav:get-state'),
+  onNavState: (cb: (state: NavState) => void): (() => void) => {
+    const listener = (_: Electron.IpcRendererEvent, state: NavState): void => cb(state)
+    ipcRenderer.on('nav:state', listener)
+    return () => ipcRenderer.removeListener('nav:state', listener)
+  },
+  pageReader: (): Promise<
+    | {
+        ok: true
+        title: string
+        byline: string
+        content: string
+        textContent: string
+        url: string
+      }
+    | { ok: false; error: string; title: string; url: string }
+  > => ipcRenderer.invoke('page:reader'),
+  pageCapture: (mode: 'page' | 'selection'): Promise<NotesStore> =>
+    ipcRenderer.invoke('page:capture', mode),
+  agentRun: (payload: {
+    mode: 'summarize' | 'outline' | 'draft'
+    prompt?: string
+  }): Promise<{ store: NotesStore; agentMode: string }> =>
+    ipcRenderer.invoke('agent:run', payload),
+  agentStatus: (): Promise<{ mode: string }> => ipcRenderer.invoke('agent:status')
+}
+
+contextBridge.exposeInMainWorld('browserNotes', api)
+
+export type BrowserNotesApi = typeof api
