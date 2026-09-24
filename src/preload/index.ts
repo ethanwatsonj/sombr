@@ -15,6 +15,29 @@ export interface NotesStore {
   messages: NoteMessage[]
 }
 
+export type EntityType = 'person' | 'project' | 'area'
+
+export interface EntityLink {
+  id: string
+  url: string
+  label: string
+}
+
+export interface Entity {
+  id: string
+  name: string
+  type: EntityType | null
+  description: string
+  links: EntityLink[]
+  archived: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+export interface EntitiesStore {
+  entities: Entity[]
+}
+
 export interface NavState {
   url: string
   canGoBack: boolean
@@ -28,6 +51,20 @@ const api = {
     message: Omit<NoteMessage, 'id' | 'createdAt'> &
       Partial<Pick<NoteMessage, 'id' | 'createdAt'>>
   ): Promise<NotesStore> => ipcRenderer.invoke('notes:add', message),
+  entitiesLoad: (): Promise<EntitiesStore> => ipcRenderer.invoke('entities:load'),
+  entitiesCreate: (payload: {
+    name: string
+    type?: EntityType | null
+    description?: string
+  }): Promise<EntitiesStore> => ipcRenderer.invoke('entities:create', payload),
+  entitiesUpdate: (payload: {
+    id: string
+    name?: string
+    type?: EntityType | null
+    description?: string
+    links?: EntityLink[]
+    archived?: boolean
+  }): Promise<EntitiesStore> => ipcRenderer.invoke('entities:update', payload),
   navGo: (url: string): Promise<void> => ipcRenderer.invoke('nav:go', url),
   navBack: (): Promise<void> => ipcRenderer.invoke('nav:back'),
   navForward: (): Promise<void> => ipcRenderer.invoke('nav:forward'),

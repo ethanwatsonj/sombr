@@ -26,8 +26,33 @@ interface NotesStore {
   messages: NoteMessage[]
 }
 
+export type EntityType = 'person' | 'project' | 'area'
+
+export interface EntityLink {
+  id: string
+  url: string
+  label: string
+}
+
+export interface Entity {
+  id: string
+  name: string
+  type: EntityType | null
+  description: string
+  links: EntityLink[]
+  archived: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+interface EntitiesStore {
+  entities: Entity[]
+}
+
 const NOTES_FILE = 'notes-thread.json'
+const ENTITIES_FILE = 'entities.json'
 const DEFAULT_URL = 'https://example.com/'
+const ENTITIES_WIDTH = 260
 const NOTES_WIDTH = 360
 const CHROME_HEIGHT = 52
 
@@ -38,6 +63,15 @@ let isLoading = false
 
 function notesPath(): string {
   return join(app.getPath('userData'), NOTES_FILE)
+}
+
+function entitiesPath(): string {
+  return join(app.getPath('userData'), ENTITIES_FILE)
+}
+
+async function ensureUserDataDir(): Promise<void> {
+  const dir = app.getPath('userData')
+  if (!existsSync(dir)) await mkdir(dir, { recursive: true })
 }
 
 async function loadNotes(): Promise<NotesStore> {
@@ -52,17 +86,67 @@ async function loadNotes(): Promise<NotesStore> {
 }
 
 async function saveNotes(store: NotesStore): Promise<void> {
-  const dir = app.getPath('userData')
-  if (!existsSync(dir)) await mkdir(dir, { recursive: true })
+  await ensureUserDataDir()
   await writeFile(notesPath(), JSON.stringify(store, null, 2), 'utf8')
+}
+
+function normalizeEntity(raw: Partial<Entity> & { id: string; name: string }): Entity {
+  const type = raw.type
+  const validType =
+    type === 'person' || type === 'project' || type === 'area' ? type : null
+  const links = Array.isArray(raw.links)
+    ? raw.links
+        .filter((l): l is EntityLink => Boolean(l && typeof l.url === 'string'))
+        .map((l) => ({
+          id: typeof l.id === 'string' && l.id ? l.id : crypto.randomUUID(),
+          url: String(l.url).trim(),
+          label: typeof l.label === 'string' ? l.label : ''
+        }))
+        .filter((l) => l.url)
+    : []
+  const now = new Date().toISOString()
+  return {
+    id: raw.id,
+    name: String(raw.name || '').trim() || 'Untitled',
+    type: validType,
+    description: typeof raw.description === 'string' ? raw.description : '',
+    links,
+    archived: Boolean(raw.archived),
+    createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : now,
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : now
+  }
+}
+
+async function loadEntities(): Promise<EntitiesStore> {
+  try {
+    const raw = await readFile(entitiesPath(), 'utf8')
+    const parsed = JSON.parse(raw) as { entities?: unknown }
+    if (!Array.isArray(parsed.entities)) return { entities: [] }
+    const entities: Entity[] = []
+    for (const item of parsed.entities) {
+      if (!item || typeof item !== 'object') continue
+      const e = item as Partial<Entity>
+      if (typeof e.id !== 'string' || typeof e.name !== 'string') continue
+      entities.push(normalizeEntity(e as Partial<Entity> & { id: string; name: string }))
+    }
+    return { entities }
+  } catch {
+    return { entities: [] }
+  }
+}
+
+async function saveEntities(store: EntitiesStore): Promise<void> {
+  await ensureUserDataDir()
+  await writeFile(entitiesPath(), JSON.stringify(store, null, 2), 'utf8')
 }
 
 function layoutBrowserView(): void {
   if (!mainWindow || !browserView) return
   const [width, height] = mainWindow.getContentSize()
-  const browserWidth = Math.max(320, width - NOTES_WIDTH)
+  const sideWidth = ENTITIES_WIDTH + NOTES_WIDTH
+  const browserWidth = Math.max(320, width - sideWidth)
   browserView.setBounds({
-    x: 0,
+    x: ENTITIES_WIDTH,
     y: CHROME_HEIGHT,
     width: browserWidth,
     height: Math.max(200, height - CHROME_HEIGHT)
@@ -121,9 +205,9 @@ function attachBrowserView(win: BrowserWindow): void {
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
-    width: 1280,
+    width: 1440,
     height: 800,
-    minWidth: 900,
+    minWidth: 1100,
     minHeight: 600,
     title: 'Sombr',
     backgroundColor: '#f4f4f5',
@@ -292,6 +376,70 @@ function registerIpc(): void {
     await saveNotes(store)
     return store
   })
+
+  ipcMain.handle('entities:load', async () => loadEntities())
+
+  ipcMain.handle(
+    'entities:create',
+    async (
+      _e,
+      payload: {
+        name: string
+        type?: EntityType | null
+        description?: string
+      }
+    ) => {
+      const store = await loadEntities()
+      const now = new Date().toISOString()
+      const entity = normalizeEntity({
+        id: crypto.randomUUID(),
+        name: payload.name,
+        type: payload.type ?? null,
+        description: payload.description ?? '',
+        links: [],
+        archived: false,
+        createdAt: now,
+        updatedAt: now
+      })
+      store.entities.unshift(entity)
+      await saveEntities(store)
+      return store
+    }
+  )
+
+  ipcMain.handle(
+    'entities:update',
+    async (
+      _e,
+      payload: {
+        id: string
+        name?: string
+        type?: EntityType | null
+        description?: string
+        links?: EntityLink[]
+        archived?: boolean
+      }
+    ) => {
+      const store = await loadEntities()
+      const idx = store.entities.findIndex((e) => e.id === payload.id)
+      if (idx === -1) throw new Error('Entity not found')
+      const prev = store.entities[idx]
+      const next = normalizeEntity({
+        ...prev,
+        name: payload.name !== undefined ? payload.name : prev.name,
+        type: payload.type !== undefined ? payload.type : prev.type,
+        description:
+          payload.description !== undefined ? payload.description : prev.description,
+        links: payload.links !== undefined ? payload.links : prev.links,
+        archived: payload.archived !== undefined ? payload.archived : prev.archived,
+        createdAt: prev.createdAt,
+        updatedAt: new Date().toISOString()
+      })
+      store.entities[idx] = next
+      await saveEntities(store)
+      return store
+    }
+  )
 
   ipcMain.handle('nav:go', async (_e, url: string) => {
     if (!browserView) return

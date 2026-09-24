@@ -1,6 +1,6 @@
 # Sombr
 
-Electron macOS app: browse the live web beside a messaging-style notes thread, flip into Safari-like Reader, capture clips locally, and ask a thin agent to summarize / outline / draft.
+Electron macOS app: browse the live web beside a messaging-style notes thread, keep a local library of entities (people / projects / areas), flip into Safari-like Reader, capture clips locally, and ask a thin agent to summarize / outline / draft.
 
 **Design system work is deferred** until this interaction loop is proven.
 
@@ -9,7 +9,7 @@ Electron macOS app: browse the live web beside a messaging-style notes thread, f
 - electron-vite + React + TypeScript
 - Chromium `BrowserView` for real browsing
 - Mozilla Readability + DOMPurify for Reader
-- Notes as JSON under Electron `userData`
+- Notes + entities as JSON under Electron `userData` (`notes-thread.json`, `entities.json`)
 - Agent: OpenAI-compatible HTTP when `OPENAI_API_KEY` is set; otherwise a deterministic offline stub
 
 ## Run (macOS)
@@ -31,12 +31,13 @@ npm run dev
 
 ## Layout
 
-- **Left:** back / forward / reload, address bar, Reader toggle, live page (BrowserView) or Reader article
+- **Left (~260px):** entities library — create, filter (All / People / Projects / Areas / Untyped / Archived), rename, type, description, links, archive
+- **Center:** back / forward / reload, address bar, Reader toggle, live page (BrowserView) or Reader article
 - **Right (~360px):** notes thread (user / clip / agent) + Capture page · Capture selection · Summarize · Outline · Draft note
 
 ## After POC
 
-When the loop feels right: tokens, typography, messaging components, Reader typography, capture cards — applied onto this shell, not before.
+When the loop feels right: entity-scoped agent search, Gemini / Apple FM, tokens, typography, messaging components — applied onto this shell, not before.
 
 ## GitHub
 
