@@ -269,6 +269,22 @@ select {
   line-height: 1.4;
 }
 
+.archive-banner {
+  margin: 0 12px 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--hover);
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.header-done {
+  -webkit-app-region: no-drag;
+  font-size: 12px;
+  font-weight: 560;
+}
+
 .entity-draft .field {
   display: flex;
   flex-direction: column;

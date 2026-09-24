@@ -108,6 +108,7 @@ export default function App(): React.JSX.Element {
   const [reader, setReader] = useState<ReaderState>(null)
   const [profileUi, setProfileUi] = useState<ProfileUiState>({ status: 'idle' })
   const [geminiConfigured, setGeminiConfigured] = useState(false)
+  const [archiveOpen, setArchiveOpen] = useState(false)
   const renameInputRef = useRef<HTMLInputElement>(null)
   const draftNameRef = useRef<HTMLInputElement>(null)
   const profileRequestRef = useRef(0)
@@ -121,10 +122,23 @@ export default function App(): React.JSX.Element {
       setUrlDraft(s.url)
     })
     void window.browserNotes.geminiStatus().then((s) => setGeminiConfigured(s.configured))
-    return window.browserNotes.onNavState((s) => {
+    const offNav = window.browserNotes.onNavState((s) => {
       setNav(s)
       setUrlDraft(s.url)
     })
+    const offArchive = window.browserNotes.onOpenArchive(() => {
+      setDraftOpen(false)
+      setDigestError(null)
+      setPresenceStatus(null)
+      setArchiveOpen(true)
+      setSelectedEntityId(null)
+      setProfileUi({ status: 'idle' })
+      void window.browserNotes.browserSetVisible(true)
+    })
+    return () => {
+      offNav()
+      offArchive()
+    }
   }, [])
 
   useEffect(() => {
@@ -149,12 +163,30 @@ export default function App(): React.JSX.Element {
   }, [entityPageOpen])
 
   const visibleEntities = useMemo(
-    () => entitiesStore.entities.filter((e) => !e.archived),
+    () =>
+      entitiesStore.entities.filter((e) => (archiveOpen ? e.archived : !e.archived)),
+    [entitiesStore.entities, archiveOpen]
+  )
+
+  const archivedCount = useMemo(
+    () => entitiesStore.entities.filter((e) => e.archived).length,
     [entitiesStore.entities]
   )
 
   const selectedEntity =
     entitiesStore.entities.find((e) => e.id === selectedEntityId) ?? null
+
+  function closeArchive(): void {
+    setArchiveOpen(false)
+    const stillArchived = entitiesStore.entities.find(
+      (e) => e.id === selectedEntityId && e.archived
+    )
+    if (stillArchived) {
+      setSelectedEntityId(null)
+      setProfileUi({ status: 'idle' })
+      void window.browserNotes.browserSetVisible(true)
+    }
+  }
 
   async function loadEntityProfile(entityId: string, force = false): Promise<void> {
     const req = ++profileRequestRef.current
@@ -239,6 +271,7 @@ export default function App(): React.JSX.Element {
   }
 
   async function startCaptureFromTab(): Promise<void> {
+    setArchiveOpen(false)
     setSelectedEntityId(null)
     setDigestError(null)
     setPresenceStatus(null)
@@ -396,25 +429,48 @@ export default function App(): React.JSX.Element {
     <div className="app">
       <aside className="entities-column">
         <header className="entities-header">
-          <h2>Entities</h2>
-          <button
-            type="button"
-            className="icon-btn"
-            disabled={busy || digesting}
-            aria-label="Capture current tab as entity"
-            title="Capture current tab"
-            onClick={() => void startCaptureFromTab()}
-          >
-            <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
-              <path
-                d="M7 1.5v11M1.5 7h11"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-              />
-            </svg>
-          </button>
+          {archiveOpen ? (
+            <>
+              <h2>Archive</h2>
+              <button
+                type="button"
+                className="ghost header-done"
+                onClick={closeArchive}
+              >
+                Done
+              </button>
+            </>
+          ) : (
+            <>
+              <h2>Entities</h2>
+              <button
+                type="button"
+                className="icon-btn"
+                disabled={busy || digesting}
+                aria-label="Capture current tab as entity"
+                title="Capture current tab"
+                onClick={() => void startCaptureFromTab()}
+              >
+                <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+                  <path
+                    d="M7 1.5v11M1.5 7h11"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    strokeLinecap="round"
+                  />
+                </svg>
+              </button>
+            </>
+          )}
         </header>
+
+        {archiveOpen && !draftOpen ? (
+          <p className="archive-banner" aria-live="polite">
+            {archivedCount === 0
+              ? 'No archived entities.'
+              : `${archivedCount} archived entit${archivedCount === 1 ? 'y' : 'ies'}.`}
+          </p>
+        ) : null}
 
         {draftOpen ? (
           <div className="entity-draft">
@@ -525,7 +581,9 @@ export default function App(): React.JSX.Element {
         <div className="entity-list">
           {visibleEntities.length === 0 && !draftOpen ? (
             <div className="empty">
-              Open a page, then press + to capture it as an entity.
+              {archiveOpen
+                ? 'Archive is empty. Archive an entity from its dossier page.'
+                : 'Open a page, then press + to capture it as an entity.'}
             </div>
           ) : (
             visibleEntities.map((entity) => {
@@ -662,13 +720,20 @@ export default function App(): React.JSX.Element {
               returnToBrowser()
               void window.browserNotes.navGo(url)
             }}
-            onArchive={() =>
+            onArchive={() => {
+              const wasArchived = selectedEntity.archived
               void patchEntity(selectedEntity.id, {
                 archived: !selectedEntity.archived
               }).then(() => {
-                if (!selectedEntity.archived) returnToBrowser()
+                if (!wasArchived) {
+                  // Just archived — leave dossier; open Archive if wanted via File menu.
+                  returnToBrowser()
+                } else {
+                  // Unarchived from Archive view — return to active Entities list.
+                  setArchiveOpen(false)
+                }
               })
-            }
+            }}
             onRefresh={() => void loadEntityProfile(selectedEntity.id, true)}
             onBack={returnToBrowser}
           />

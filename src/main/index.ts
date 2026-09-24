@@ -1205,17 +1205,35 @@ function registerIpc(): void {
   }))
 }
 
+function sendToFocusedWindow(channel: string): void {
+  const win = BrowserWindow.getFocusedWindow() || mainWindow
+  win?.webContents.send(channel)
+}
+
 app.whenReady().then(() => {
   // Rebuild default menu so the first macOS menu item picks up app.getName().
-  Menu.setApplicationMenu(Menu.buildFromTemplate([
-    ...(process.platform === 'darwin'
-      ? [{ role: 'appMenu' as const }]
-      : []),
-    { role: 'fileMenu' },
-    { role: 'editMenu' },
-    { role: 'viewMenu' },
-    { role: 'windowMenu' }
-  ]))
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate([
+      ...(process.platform === 'darwin' ? [{ role: 'appMenu' as const }] : []),
+      {
+        label: 'File',
+        submenu: [
+          {
+            label: 'Open Archive…',
+            accelerator: 'CmdOrCtrl+Shift+A',
+            click: () => sendToFocusedWindow('menu:open-archive')
+          },
+          { type: 'separator' },
+          ...(process.platform === 'darwin'
+            ? [{ role: 'close' as const }]
+            : [{ role: 'quit' as const }])
+        ]
+      },
+      { role: 'editMenu' },
+      { role: 'viewMenu' },
+      { role: 'windowMenu' }
+    ])
+  )
   registerIpc()
   createWindow()
   app.on('activate', () => {

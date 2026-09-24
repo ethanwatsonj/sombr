@@ -35,7 +35,7 @@ npm run dev
 
 ## Layout
 
-- **Left (~240px):** Entities — **+** digests the current BrowserView tab into a capture draft (name / type / link / breakdown) → Confirm creates the entity and runs a lightweight presence scan
+- **Left (~240px):** Entities — **+** digests the current BrowserView tab into a capture draft (name / type / link / breakdown) → Confirm creates the entity and runs a lightweight presence scan. **File → Open Archive…** (`⌘⇧A`) shows archived entities in the same list (Done to leave).
 - **Center (flex):** traffic-lights-only title bar (`hiddenInset`), address chrome, Reader, live page (BrowserView). Selecting an entity **replaces** the browser with a full dossier page (BrowserView hidden). Use **Browser** in the chrome (or ← Browser on the page) to return.
 
 macOS menu bar app name is **Sombr** (`app.setName` + `productName`). Geist near-black chrome.

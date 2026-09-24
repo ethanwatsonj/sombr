@@ -125,6 +125,11 @@ const api = {
     ipcRenderer.on('nav:state', listener)
     return () => ipcRenderer.removeListener('nav:state', listener)
   },
+  onOpenArchive: (cb: () => void): (() => void) => {
+    const listener = (): void => cb()
+    ipcRenderer.on('menu:open-archive', listener)
+    return () => ipcRenderer.removeListener('menu:open-archive', listener)
+  },
   pageReader: (): Promise<
     | {
         ok: true
