@@ -212,7 +212,7 @@ function createWindow(): void {
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 800,
-    minWidth: 1100,
+    minWidth: 900,
     minHeight: 600,
     title: 'Sombr',
     backgroundColor: '#fafafa',
