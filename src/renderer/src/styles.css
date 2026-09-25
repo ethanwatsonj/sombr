@@ -228,6 +228,12 @@ select {
   cursor: default;
 }
 
+.icon-asterisk {
+  display: block;
+  /* Hair of imperfection: slight rotate so it doesn't read as UI chrome grid */
+  transform: rotate(-4deg);
+}
+
 .entity-draft {
   margin: 0 10px 8px;
   padding: 10px;

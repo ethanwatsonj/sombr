@@ -451,13 +451,29 @@ export default function App(): React.JSX.Element {
                 title="Capture current tab"
                 onClick={() => void startCaptureFromTab()}
               >
-                <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
-                  <path
-                    d="M7 1.5v11M1.5 7h11"
+                {/* Exploded asterisk — irregular rays, gaps at center (not a clean +) */}
+                <svg
+                  className="icon-asterisk"
+                  width="14"
+                  height="14"
+                  viewBox="0 0 14 14"
+                  aria-hidden="true"
+                >
+                  <g
+                    fill="none"
                     stroke="currentColor"
-                    strokeWidth="1.5"
+                    strokeWidth="1.35"
                     strokeLinecap="round"
-                  />
+                  >
+                    <path d="M7.15 1.35 L6.9 4.85" />
+                    <path d="M7.05 9.05 L6.8 12.55" />
+                    <path d="M1.45 6.9 L4.95 7.2" />
+                    <path d="M9.0 6.8 L12.5 7.15" />
+                    <path d="M3.05 2.95 L5.35 5.45" />
+                    <path d="M8.7 8.5 L11.15 11.2" />
+                    <path d="M11.0 3.15 L8.45 5.35" />
+                    <path d="M5.55 8.55 L2.9 10.95" />
+                  </g>
                 </svg>
               </button>
             </>
