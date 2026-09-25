@@ -4,6 +4,7 @@ import {
   BrowserView,
   ipcMain,
   Menu,
+  safeStorage,
   shell
 } from 'electron'
 import { join } from 'path'
@@ -46,7 +47,7 @@ export interface EntityAiProfile {
   blurb: string
   facts: string[]
   presence: string[]
-  mode: 'gemini' | 'heuristic'
+  mode: 'ai' | 'heuristic'
   generatedAt: string
   error?: string
 }
@@ -64,7 +65,7 @@ export interface CollectFinding {
 export interface EntityManualCollect {
   findings: CollectFinding[]
   collectedAt: string
-  mode: 'gemini' | 'heuristic'
+  mode: 'ai' | 'heuristic'
   error?: string
 }
 
@@ -87,9 +88,13 @@ interface EntitiesStore {
 
 const NOTES_FILE = 'notes-thread.json'
 const ENTITIES_FILE = 'entities.json'
+const AI_SETTINGS_FILE = 'ai-settings.json'
 const PREVIEW_DIR = 'link-previews'
 const PREVIEW_TTL_MS = 1000 * 60 * 60 * 24 * 7
 const DEFAULT_URL = 'https://example.com/'
+const DEFAULT_OPENAI_BASE = 'https://api.openai.com/v1'
+const DEFAULT_GEMINI_OPENAI_BASE =
+  'https://generativelanguage.googleapis.com/v1beta/openai'
 const ENTITIES_WIDTH = 240
 const CHROME_HEIGHT = 52
 
@@ -106,17 +111,33 @@ export interface LinkPreview {
   error?: string
 }
 
+export interface AiSettings {
+  apiKey: string
+  baseUrl: string
+  model: string
+}
+
+export interface AiConfig {
+  apiKey: string
+  baseUrl: string
+  model: string
+  source: 'settings' | 'env'
+}
+
+interface AiSettingsFile {
+  apiKeyEnc?: string
+  apiKey?: string
+  baseUrl?: string
+  model?: string
+}
+
 let mainWindow: BrowserWindow | null = null
 let browserView: BrowserView | null = null
 let currentUrl = DEFAULT_URL
 let isLoading = false
 let browserViewVisible = true
 let screenshotQueue: Promise<void> = Promise.resolve()
-
-function geminiApiKey(): string | undefined {
-  const key = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY
-  return key?.trim() || undefined
-}
+let aiSettingsCache: AiSettings | null = null
 
 function notesPath(): string {
   return join(app.getPath('userData'), NOTES_FILE)
@@ -124,6 +145,10 @@ function notesPath(): string {
 
 function entitiesPath(): string {
   return join(app.getPath('userData'), ENTITIES_FILE)
+}
+
+function aiSettingsPath(): string {
+  return join(app.getPath('userData'), AI_SETTINGS_FILE)
 }
 
 function previewDir(): string {
@@ -149,6 +174,137 @@ async function ensureUserDataDir(): Promise<void> {
   if (!existsSync(previews)) await mkdir(previews, { recursive: true })
 }
 
+function decryptApiKey(file: AiSettingsFile): string {
+  if (file.apiKeyEnc && safeStorage.isEncryptionAvailable()) {
+    try {
+      return safeStorage.decryptString(Buffer.from(file.apiKeyEnc, 'base64'))
+    } catch {
+      /* fall through */
+    }
+  }
+  return typeof file.apiKey === 'string' ? file.apiKey : ''
+}
+
+function encryptApiKey(apiKey: string): Pick<AiSettingsFile, 'apiKeyEnc' | 'apiKey'> {
+  if (apiKey && safeStorage.isEncryptionAvailable()) {
+    return { apiKeyEnc: safeStorage.encryptString(apiKey).toString('base64') }
+  }
+  return apiKey ? { apiKey } : {}
+}
+
+async function loadAiSettings(): Promise<AiSettings> {
+  if (aiSettingsCache) return aiSettingsCache
+  try {
+    const raw = await readFile(aiSettingsPath(), 'utf8')
+    const parsed = JSON.parse(raw) as AiSettingsFile
+    aiSettingsCache = {
+      apiKey: decryptApiKey(parsed),
+      baseUrl: typeof parsed.baseUrl === 'string' ? parsed.baseUrl : '',
+      model: typeof parsed.model === 'string' ? parsed.model : ''
+    }
+  } catch {
+    aiSettingsCache = { apiKey: '', baseUrl: '', model: '' }
+  }
+  return aiSettingsCache
+}
+
+async function saveAiSettings(next: AiSettings): Promise<AiSettings> {
+  await ensureUserDataDir()
+  const cleaned: AiSettings = {
+    apiKey: next.apiKey.trim(),
+    baseUrl: next.baseUrl.trim(),
+    model: next.model.trim()
+  }
+  const file: AiSettingsFile = {
+    ...encryptApiKey(cleaned.apiKey),
+    baseUrl: cleaned.baseUrl,
+    model: cleaned.model
+  }
+  await writeFile(aiSettingsPath(), JSON.stringify(file, null, 2), 'utf8')
+  aiSettingsCache = cleaned
+  return cleaned
+}
+
+async function resolveAiConfig(): Promise<AiConfig | null> {
+  const settings = await loadAiSettings()
+  if (settings.apiKey) {
+    return {
+      apiKey: settings.apiKey,
+      baseUrl: (settings.baseUrl || DEFAULT_OPENAI_BASE).replace(/\/$/, ''),
+      model: settings.model || 'gpt-4o-mini',
+      source: 'settings'
+    }
+  }
+  if (process.env.OPENAI_API_KEY?.trim()) {
+    return {
+      apiKey: process.env.OPENAI_API_KEY.trim(),
+      baseUrl: (process.env.OPENAI_BASE_URL || DEFAULT_OPENAI_BASE).replace(/\/$/, ''),
+      model: process.env.OPENAI_MODEL || 'gpt-4o-mini',
+      source: 'env'
+    }
+  }
+  const gemini = (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '').trim()
+  if (gemini) {
+    return {
+      apiKey: gemini,
+      baseUrl: DEFAULT_GEMINI_OPENAI_BASE,
+      model: process.env.GEMINI_MODEL || 'gemini-2.0-flash',
+      source: 'env'
+    }
+  }
+  return null
+}
+
+async function aiConfigured(): Promise<boolean> {
+  return Boolean(await resolveAiConfig())
+}
+
+/** OpenAI-compatible chat completions (works with OpenAI, Gemini proxies, LM Studio, Ollama, …). */
+async function callAiChat(
+  messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
+  temperature = 0.25
+): Promise<{ text: string; config: AiConfig } | { error: string; config: AiConfig | null }> {
+  const config = await resolveAiConfig()
+  if (!config) {
+    return { error: 'No AI API key configured. Open Settings to add one.', config: null }
+  }
+  try {
+    const res = await fetch(`${config.baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${config.apiKey}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        model: config.model,
+        messages,
+        temperature
+      })
+    })
+    if (!res.ok) {
+      const errText = await res.text()
+      return {
+        error: `AI error ${res.status}: ${errText.slice(0, 200)}`,
+        config
+      }
+    }
+    const data = (await res.json()) as {
+      choices?: Array<{ message?: { content?: string } }>
+    }
+    const text = data.choices?.[0]?.message?.content?.trim() || ''
+    if (!text) return { error: 'AI returned an empty response.', config }
+    return { text, config }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    return { error: `AI request failed: ${msg}`, config }
+  }
+}
+
+function extractJsonObject(text: string): string | null {
+  const jsonMatch = text.match(/\{[\s\S]*\}/)
+  return jsonMatch ? jsonMatch[0] : null
+}
+
 async function loadNotes(): Promise<NotesStore> {
   try {
     const raw = await readFile(notesPath(), 'utf8')
@@ -167,8 +323,10 @@ async function saveNotes(store: NotesStore): Promise<void> {
 
 function normalizeAiProfile(raw: unknown): EntityAiProfile | null {
   if (!raw || typeof raw !== 'object') return null
-  const p = raw as Partial<EntityAiProfile>
-  const mode = p.mode === 'gemini' || p.mode === 'heuristic' ? p.mode : 'heuristic'
+  const p = raw as Record<string, unknown>
+  const modeRaw = typeof p.mode === 'string' ? p.mode : ''
+  const mode: EntityAiProfile['mode'] =
+    modeRaw === 'ai' || modeRaw === 'gemini' ? 'ai' : 'heuristic'
   const facts = Array.isArray(p.facts)
     ? p.facts.filter((f): f is string => typeof f === 'string').map((f) => f.trim()).filter(Boolean)
     : []
@@ -207,8 +365,10 @@ function normalizeCollectFinding(raw: unknown): CollectFinding | null {
 
 function normalizeManualCollect(raw: unknown): EntityManualCollect | null {
   if (!raw || typeof raw !== 'object') return null
-  const c = raw as Partial<EntityManualCollect>
-  const mode = c.mode === 'gemini' || c.mode === 'heuristic' ? c.mode : 'heuristic'
+  const c = raw as Record<string, unknown>
+  const modeRaw = typeof c.mode === 'string' ? c.mode : ''
+  const mode: EntityManualCollect['mode'] =
+    modeRaw === 'ai' || modeRaw === 'gemini' ? 'ai' : 'heuristic'
   const findings = Array.isArray(c.findings)
     ? c.findings.map(normalizeCollectFinding).filter((f): f is CollectFinding => Boolean(f))
     : []
@@ -870,14 +1030,10 @@ export interface PageDigest {
   linkUrl: string
   linkLabel: string
   candidateLinks: PresenceLink[]
-  mode: 'heuristic' | 'gemini'
+  mode: 'heuristic' | 'ai'
 }
 
-async function maybeGeminiRefine(digest: PageDigest, textSample: string): Promise<PageDigest> {
-  const apiKey = geminiApiKey()
-  if (!apiKey) return digest
-
-  const model = process.env.GEMINI_MODEL || 'gemini-2.0-flash'
+async function maybeAiRefineDigest(digest: PageDigest, textSample: string): Promise<PageDigest> {
   const prompt = `You help capture a web page as a CRM-style entity.
 Return ONLY compact JSON with keys: name (string), type ("person"|"project"|"area"|null), summary (1-2 short sentences).
 Page title: ${digest.title}
@@ -889,26 +1045,18 @@ Heuristic summary: ${digest.summary}
 Text sample:
 ${textSample.slice(0, 4000)}`
 
+  const result = await callAiChat(
+    [
+      { role: 'system', content: 'Reply with compact JSON only.' },
+      { role: 'user', content: prompt }
+    ],
+    0.2
+  )
+  if ('error' in result || !result.text) return digest
   try {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: prompt }] }],
-          generationConfig: { temperature: 0.2 }
-        })
-      }
-    )
-    if (!res.ok) return digest
-    const data = (await res.json()) as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>
-    }
-    const text = data.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || ''
-    const jsonMatch = text.match(/\{[\s\S]*\}/)
+    const jsonMatch = extractJsonObject(result.text)
     if (!jsonMatch) return digest
-    const parsed = JSON.parse(jsonMatch[0]) as {
+    const parsed = JSON.parse(jsonMatch) as {
       name?: string
       type?: string | null
       summary?: string
@@ -924,7 +1072,7 @@ ${textSample.slice(0, 4000)}`
       name: (parsed.name || digest.name).trim().slice(0, 120) || digest.name,
       type,
       summary: (parsed.summary || digest.summary).trim().slice(0, 420) || digest.summary,
-      mode: 'gemini'
+      mode: 'ai'
     }
   } catch {
     return digest
@@ -957,7 +1105,7 @@ function buildHeuristicProfile(entity: Entity): EntityAiProfile {
   } else if (primary) {
     blurbParts.push(`Captured from ${primary.label || labelForUrl(primary.url)} (${hostOf(primary.url) || primary.url}).`)
   } else {
-    blurbParts.push('No capture digest yet — add links or set GEMINI_API_KEY to enrich this dossier.')
+    blurbParts.push('No capture digest yet — add links or configure AI in Settings to enrich this dossier.')
   }
 
   const facts: string[] = []
@@ -990,25 +1138,23 @@ function buildHeuristicProfile(entity: Entity): EntityAiProfile {
 async function generateEntityAiProfile(
   entity: Entity,
   forceRefresh: boolean
-): Promise<{ profile: EntityAiProfile; geminiConfigured: boolean }> {
-  const geminiConfigured = Boolean(geminiApiKey())
+): Promise<{ profile: EntityAiProfile; aiConfigured: boolean }> {
+  const configured = await aiConfigured()
   if (!forceRefresh && entity.aiProfile?.blurb) {
-    return { profile: entity.aiProfile, geminiConfigured }
+    return { profile: entity.aiProfile, aiConfigured: configured }
   }
 
   const heuristic = buildHeuristicProfile(entity)
-  const apiKey = geminiApiKey()
-  if (!apiKey) {
+  if (!configured) {
     return {
       profile: {
         ...heuristic,
-        error: 'No GEMINI_API_KEY — showing heuristic dossier from capture digest and links.'
+        error: 'No AI API key — showing heuristic dossier from capture digest and links. Open Settings to add a key.'
       },
-      geminiConfigured: false
+      aiConfigured: false
     }
   }
 
-  const model = process.env.GEMINI_MODEL || 'gemini-2.0-flash'
   const linksBlock = entity.links
     .map((l) => `- ${l.label || labelForUrl(l.url)}: ${l.url}`)
     .join('\n')
@@ -1027,40 +1173,28 @@ ${linksBlock || '(none)'}
 
 Do not invent URLs. Prefer grounded claims from the digest and link hosts/labels.`
 
+  const result = await callAiChat(
+    [
+      { role: 'system', content: 'Reply with compact JSON only.' },
+      { role: 'user', content: prompt }
+    ],
+    0.25
+  )
+  if ('error' in result) {
+    return {
+      profile: { ...heuristic, error: result.error },
+      aiConfigured: true
+    }
+  }
   try {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: prompt }] }],
-          generationConfig: { temperature: 0.25 }
-        })
-      }
-    )
-    if (!res.ok) {
-      const errText = await res.text()
-      return {
-        profile: {
-          ...heuristic,
-          error: `Gemini error ${res.status}: ${errText.slice(0, 160)}`
-        },
-        geminiConfigured: true
-      }
-    }
-    const data = (await res.json()) as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>
-    }
-    const text = data.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || ''
-    const jsonMatch = text.match(/\{[\s\S]*\}/)
+    const jsonMatch = extractJsonObject(result.text)
     if (!jsonMatch) {
       return {
-        profile: { ...heuristic, error: 'Gemini returned no JSON — using heuristic dossier.' },
-        geminiConfigured: true
+        profile: { ...heuristic, error: 'AI returned no JSON — using heuristic dossier.' },
+        aiConfigured: true
       }
     }
-    const parsed = JSON.parse(jsonMatch[0]) as {
+    const parsed = JSON.parse(jsonMatch) as {
       blurb?: string
       facts?: unknown
       presence?: unknown
@@ -1075,15 +1209,15 @@ Do not invent URLs. Prefer grounded claims from the digest and link hosts/labels
       blurb: (typeof parsed.blurb === 'string' ? parsed.blurb.trim() : '') || heuristic.blurb,
       facts: facts.length ? facts.slice(0, 8) : heuristic.facts,
       presence: presence.length ? presence.slice(0, 12) : heuristic.presence,
-      mode: 'gemini',
+      mode: 'ai',
       generatedAt: new Date().toISOString()
     }
-    return { profile, geminiConfigured: true }
+    return { profile, aiConfigured: true }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
     return {
-      profile: { ...heuristic, error: `Gemini request failed: ${msg}` },
-      geminiConfigured: true
+      profile: { ...heuristic, error: `AI parse failed: ${msg}` },
+      aiConfigured: true
     }
   }
 }
@@ -1166,7 +1300,7 @@ function buildHeuristicManualCollect(entity: Entity): EntityManualCollect {
       id: crypto.randomUUID(),
       kind: 'other',
       title: 'Nothing to collect yet',
-      snippet: `Add links or a capture digest for ${entity.name}, then run Manual collect again. Set GEMINI_API_KEY for richer web-style findings.`
+      snippet: `Add links or a capture digest for ${entity.name}, then run Manual collect again. Open Settings to add an AI API key for richer findings.`
     })
   }
 
@@ -1178,18 +1312,20 @@ function buildHeuristicManualCollect(entity: Entity): EntityManualCollect {
     findings: findings.slice(0, 12),
     collectedAt: new Date().toISOString(),
     mode: 'heuristic',
-    error: geminiApiKey()
-      ? undefined
-      : 'No GEMINI_API_KEY — heuristic collect from known links and digest only.'
+    error: undefined
   }
 }
 
 async function runManualCollect(entity: Entity): Promise<EntityManualCollect> {
   const heuristic = buildHeuristicManualCollect(entity)
-  const apiKey = geminiApiKey()
-  if (!apiKey) return heuristic
+  const configured = await aiConfigured()
+  if (!configured) {
+    return {
+      ...heuristic,
+      error: 'No AI API key — heuristic collect from known links and digest only. Open Settings to add a key.'
+    }
+  }
 
-  const model = process.env.GEMINI_MODEL || 'gemini-2.0-flash'
   const linksBlock = entity.links
     .map((l) => `- ${l.label || labelForUrl(l.url)}: ${l.url}`)
     .join('\n')
@@ -1220,34 +1356,22 @@ ${entity.description || '(none)'}
 Links:
 ${linksBlock || '(none)'}`
 
+  const result = await callAiChat(
+    [
+      { role: 'system', content: 'Reply with compact JSON only.' },
+      { role: 'user', content: prompt }
+    ],
+    0.3
+  )
+  if ('error' in result) {
+    return { ...heuristic, error: result.error }
+  }
   try {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: prompt }] }],
-          generationConfig: { temperature: 0.3 }
-        })
-      }
-    )
-    if (!res.ok) {
-      const errText = await res.text()
-      return {
-        ...heuristic,
-        error: `Gemini error ${res.status}: ${errText.slice(0, 160)}`
-      }
-    }
-    const data = (await res.json()) as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>
-    }
-    const text = data.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || ''
-    const jsonMatch = text.match(/\{[\s\S]*\}/)
+    const jsonMatch = extractJsonObject(result.text)
     if (!jsonMatch) {
-      return { ...heuristic, error: 'Gemini returned no JSON — showing heuristic collect.' }
+      return { ...heuristic, error: 'AI returned no JSON — showing heuristic collect.' }
     }
-    const parsed = JSON.parse(jsonMatch[0]) as { findings?: unknown }
+    const parsed = JSON.parse(jsonMatch) as { findings?: unknown }
     const findings = Array.isArray(parsed.findings)
       ? parsed.findings
           .map((item) => {
@@ -1269,7 +1393,6 @@ ${linksBlock || '(none)'}`
           .filter((f): f is CollectFinding => Boolean(f))
       : []
 
-    // Merge: Gemini first, then heuristic URLs not already listed
     const merged: CollectFinding[] = [...findings]
     const seen = new Set(
       merged
@@ -1287,11 +1410,11 @@ ${linksBlock || '(none)'}`
     return {
       findings: merged.slice(0, 12),
       collectedAt: new Date().toISOString(),
-      mode: 'gemini'
+      mode: 'ai'
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
-    return { ...heuristic, error: `Gemini request failed: ${msg}` }
+    return { ...heuristic, error: `AI parse failed: ${msg}` }
   }
 }
 
@@ -1325,7 +1448,7 @@ async function digestCurrentPage(): Promise<PageDigest> {
     candidateLinks: meta.candidateLinks,
     mode: 'heuristic'
   }
-  return maybeGeminiRefine(base, textSample)
+  return maybeAiRefineDigest(base, textSample)
 }
 
 function mergePresenceLinks(
@@ -1539,7 +1662,10 @@ function registerIpc(): void {
       if (idx === -1) throw new Error('Entity not found')
       const entity = store.entities[idx]
       const force = Boolean(payload.force)
-      const { profile, geminiConfigured } = await generateEntityAiProfile(entity, force)
+      const { profile, aiConfigured: configured } = await generateEntityAiProfile(
+        entity,
+        force
+      )
       const next = normalizeEntity({
         ...entity,
         aiProfile: profile,
@@ -1547,7 +1673,7 @@ function registerIpc(): void {
       })
       store.entities[idx] = next
       await saveEntities(store)
-      return { store, profile, geminiConfigured }
+      return { store, profile, aiConfigured: configured }
     }
   )
 
@@ -1569,15 +1695,68 @@ function registerIpc(): void {
       return {
         store,
         collect,
-        geminiConfigured: Boolean(geminiApiKey())
+        aiConfigured: await aiConfigured()
       }
     }
   )
 
-  ipcMain.handle('gemini:status', async () => ({
-    configured: Boolean(geminiApiKey()),
-    model: process.env.GEMINI_MODEL || 'gemini-2.0-flash'
-  }))
+  ipcMain.handle('settings:get', async () => {
+    const settings = await loadAiSettings()
+    const config = await resolveAiConfig()
+    return {
+      apiKey: settings.apiKey,
+      baseUrl: settings.baseUrl,
+      model: settings.model,
+      encryptionAvailable: safeStorage.isEncryptionAvailable(),
+      configured: Boolean(config),
+      activeSource: config?.source ?? null,
+      activeModel: config?.model ?? null,
+      activeBaseUrl: config?.baseUrl ?? null
+    }
+  })
+
+  ipcMain.handle(
+    'settings:save',
+    async (_e, payload: { apiKey?: string; baseUrl?: string; model?: string }) => {
+      const prev = await loadAiSettings()
+      const saved = await saveAiSettings({
+        apiKey: payload.apiKey !== undefined ? payload.apiKey : prev.apiKey,
+        baseUrl: payload.baseUrl !== undefined ? payload.baseUrl : prev.baseUrl,
+        model: payload.model !== undefined ? payload.model : prev.model
+      })
+      const config = await resolveAiConfig()
+      return {
+        ok: true as const,
+        apiKey: saved.apiKey,
+        baseUrl: saved.baseUrl,
+        model: saved.model,
+        encryptionAvailable: safeStorage.isEncryptionAvailable(),
+        configured: Boolean(config),
+        activeSource: config?.source ?? null,
+        activeModel: config?.model ?? null,
+        activeBaseUrl: config?.baseUrl ?? null
+      }
+    }
+  )
+
+  ipcMain.handle('ai:status', async () => {
+    const config = await resolveAiConfig()
+    return {
+      configured: Boolean(config),
+      model: config?.model ?? '',
+      source: config?.source ?? null,
+      baseUrl: config?.baseUrl ?? null
+    }
+  })
+
+  // Back-compat alias for older renderer builds
+  ipcMain.handle('gemini:status', async () => {
+    const status = await resolveAiConfig()
+    return {
+      configured: Boolean(status),
+      model: status?.model || ''
+    }
+  })
 
   ipcMain.handle('browser:set-visible', async (_e, visible: boolean) => {
     setBrowserViewVisible(Boolean(visible))
@@ -1784,19 +1963,45 @@ function sendToFocusedWindow(channel: string): void {
 }
 
 app.whenReady().then(() => {
-  // Rebuild default menu so the first macOS menu item picks up app.getName().
+  void loadAiSettings()
+  const settingsItem = {
+    label: 'Settings…',
+    accelerator: 'CmdOrCtrl+,',
+    click: () => sendToFocusedWindow('menu:open-settings')
+  }
+
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
-      ...(process.platform === 'darwin' ? [{ role: 'appMenu' as const }] : []),
+      ...(process.platform === 'darwin'
+        ? [
+            {
+              label: app.name,
+              submenu: [
+                { role: 'about' as const },
+                { type: 'separator' as const },
+                settingsItem,
+                { type: 'separator' as const },
+                { role: 'services' as const },
+                { type: 'separator' as const },
+                { role: 'hide' as const },
+                { role: 'hideOthers' as const },
+                { role: 'unhide' as const },
+                { type: 'separator' as const },
+                { role: 'quit' as const }
+              ]
+            }
+          ]
+        : []),
       {
         label: 'File',
         submenu: [
+          ...(process.platform === 'darwin' ? [] : [settingsItem, { type: 'separator' as const }]),
           {
             label: 'Open Archive…',
             accelerator: 'CmdOrCtrl+Shift+A',
             click: () => sendToFocusedWindow('menu:open-archive')
           },
-          { type: 'separator' },
+          { type: 'separator' as const },
           ...(process.platform === 'darwin'
             ? [{ role: 'close' as const }]
             : [{ role: 'quit' as const }])

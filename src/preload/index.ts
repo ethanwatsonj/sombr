@@ -27,7 +27,7 @@ export interface EntityAiProfile {
   blurb: string
   facts: string[]
   presence: string[]
-  mode: 'gemini' | 'heuristic'
+  mode: 'ai' | 'heuristic' | 'gemini'
   generatedAt: string
   error?: string
 }
@@ -45,7 +45,7 @@ export interface CollectFinding {
 export interface EntityManualCollect {
   findings: CollectFinding[]
   collectedAt: string
-  mode: 'gemini' | 'heuristic'
+  mode: 'ai' | 'heuristic' | 'gemini'
   error?: string
 }
 
@@ -88,7 +88,7 @@ export interface PageDigest {
   linkUrl: string
   linkLabel: string
   candidateLinks: PresenceLink[]
-  mode: 'heuristic' | 'gemini'
+  mode: 'heuristic' | 'ai' | 'gemini'
 }
 
 export interface LinkPreview {
@@ -102,6 +102,17 @@ export interface LinkPreview {
   source: 'screenshot' | 'og' | 'meta' | 'fallback'
   fetchedAt: string
   error?: string
+}
+
+export interface AiSettingsView {
+  apiKey: string
+  baseUrl: string
+  model: string
+  encryptionAvailable: boolean
+  configured: boolean
+  activeSource: 'settings' | 'env' | null
+  activeModel: string | null
+  activeBaseUrl: string | null
 }
 
 const api = {
@@ -140,17 +151,28 @@ const api = {
   }): Promise<{
     store: EntitiesStore
     profile: EntityAiProfile
-    geminiConfigured: boolean
+    aiConfigured: boolean
   }> => ipcRenderer.invoke('entities:profile', payload),
   entitiesManualCollect: (payload: {
     entityId: string
   }): Promise<{
     store: EntitiesStore
     collect: EntityManualCollect
-    geminiConfigured: boolean
+    aiConfigured: boolean
   }> => ipcRenderer.invoke('entities:manual-collect', payload),
-  geminiStatus: (): Promise<{ configured: boolean; model: string }> =>
-    ipcRenderer.invoke('gemini:status'),
+  settingsGet: (): Promise<AiSettingsView> => ipcRenderer.invoke('settings:get'),
+  settingsSave: (payload: {
+    apiKey?: string
+    baseUrl?: string
+    model?: string
+  }): Promise<AiSettingsView & { ok: true }> =>
+    ipcRenderer.invoke('settings:save', payload),
+  aiStatus: (): Promise<{
+    configured: boolean
+    model: string
+    source: 'settings' | 'env' | null
+    baseUrl: string | null
+  }> => ipcRenderer.invoke('ai:status'),
   browserSetVisible: (visible: boolean): Promise<{ visible: boolean }> =>
     ipcRenderer.invoke('browser:set-visible', visible),
   linksPreview: (payload: {
@@ -171,6 +193,11 @@ const api = {
     const listener = (): void => cb()
     ipcRenderer.on('menu:open-archive', listener)
     return () => ipcRenderer.removeListener('menu:open-archive', listener)
+  },
+  onOpenSettings: (cb: () => void): (() => void) => {
+    const listener = (): void => cb()
+    ipcRenderer.on('menu:open-settings', listener)
+    return () => ipcRenderer.removeListener('menu:open-settings', listener)
   },
   pageReader: (): Promise<
     | {

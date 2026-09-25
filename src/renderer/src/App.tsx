@@ -28,14 +28,14 @@ type EntityDraft = {
   linkUrl: string
   linkLabel: string
   pageTitle: string
-  digestMode: 'heuristic' | 'gemini' | null
+  digestMode: 'heuristic' | 'ai' | 'gemini' | null
   candidateCount: number
 }
 
 type ProfileUiState =
   | { status: 'idle' }
   | { status: 'loading' }
-  | { status: 'ready'; profile: EntityAiProfile; geminiConfigured: boolean }
+  | { status: 'ready'; profile: EntityAiProfile; aiConfigured: boolean }
   | { status: 'error'; message: string; profile?: EntityAiProfile | null }
 
 function typeLabel(type: EntityType | null): string {
@@ -108,8 +108,9 @@ export default function App(): React.JSX.Element {
   const [readerOpen, setReaderOpen] = useState(false)
   const [reader, setReader] = useState<ReaderState>(null)
   const [profileUi, setProfileUi] = useState<ProfileUiState>({ status: 'idle' })
-  const [geminiConfigured, setGeminiConfigured] = useState(false)
+  const [aiConfigured, setAiConfigured] = useState(false)
   const [archiveOpen, setArchiveOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const renameInputRef = useRef<HTMLInputElement>(null)
   const draftNameRef = useRef<HTMLInputElement>(null)
   const profileRequestRef = useRef(0)
@@ -122,7 +123,7 @@ export default function App(): React.JSX.Element {
       setNav(s)
       setUrlDraft(s.url)
     })
-    void window.browserNotes.geminiStatus().then((s) => setGeminiConfigured(s.configured))
+    void window.browserNotes.aiStatus().then((s) => setAiConfigured(s.configured))
     const offNav = window.browserNotes.onNavState((s) => {
       setNav(s)
       setUrlDraft(s.url)
@@ -136,9 +137,13 @@ export default function App(): React.JSX.Element {
       setProfileUi({ status: 'idle' })
       void window.browserNotes.browserSetVisible(true)
     })
+    const offSettings = window.browserNotes.onOpenSettings(() => {
+      setSettingsOpen(true)
+    })
     return () => {
       offNav()
       offArchive()
+      offSettings()
     }
   }, [])
 
@@ -196,11 +201,11 @@ export default function App(): React.JSX.Element {
       const result = await window.browserNotes.entitiesProfile({ entityId, force })
       if (req !== profileRequestRef.current) return
       setEntitiesStore(result.store)
-      setGeminiConfigured(result.geminiConfigured)
+      setAiConfigured(result.aiConfigured)
       setProfileUi({
         status: 'ready',
         profile: result.profile,
-        geminiConfigured: result.geminiConfigured
+        aiConfigured: result.aiConfigured
       })
     } catch (err) {
       if (req !== profileRequestRef.current) return
@@ -222,7 +227,7 @@ export default function App(): React.JSX.Element {
       setProfileUi({
         status: 'ready',
         profile: entity.aiProfile,
-        geminiConfigured
+        aiConfigured
       })
       return
     }
@@ -424,7 +429,7 @@ export default function App(): React.JSX.Element {
     try {
       const result = await window.browserNotes.entitiesManualCollect({ entityId })
       setEntitiesStore(result.store)
-      setGeminiConfigured(result.geminiConfigured)
+      setAiConfigured(result.aiConfigured)
     } finally {
       setBusy(false)
     }
@@ -511,7 +516,7 @@ export default function App(): React.JSX.Element {
               <p className="field-hint draft-source">
                 From: {entityDraft.pageTitle}
                 {entityDraft.digestMode
-                  ? ` · ${entityDraft.digestMode === 'gemini' ? 'Gemini' : 'heuristic'}`
+                  ? ` · ${entityDraft.digestMode === 'heuristic' ? 'heuristic' : 'AI'}`
                   : ''}
               </p>
             ) : null}
@@ -732,7 +737,7 @@ export default function App(): React.JSX.Element {
             entity={selectedEntity}
             busy={busy}
             profileUi={profileUi}
-            geminiConfigured={geminiConfigured}
+            aiConfigured={aiConfigured}
             linkUrl={linkUrl}
             linkLabel={linkLabel}
             onLinkUrl={setLinkUrl}
@@ -795,6 +800,13 @@ export default function App(): React.JSX.Element {
           </>
         )}
       </section>
+
+      {settingsOpen ? (
+        <SettingsModal
+          onClose={() => setSettingsOpen(false)}
+          onSaved={(configured) => setAiConfigured(configured)}
+        />
+      ) : null}
     </div>
   )
 }
@@ -803,7 +815,7 @@ function EntityPage(props: {
   entity: Entity
   busy: boolean
   profileUi: ProfileUiState
-  geminiConfigured: boolean
+  aiConfigured: boolean
   linkUrl: string
   linkLabel: string
   onLinkUrl: (v: string) => void
@@ -823,7 +835,7 @@ function EntityPage(props: {
     entity,
     busy,
     profileUi,
-    geminiConfigured,
+    aiConfigured,
     linkUrl,
     linkLabel,
     onLinkUrl,
@@ -968,7 +980,7 @@ function EntityPage(props: {
                 </ul>
               ) : null}
               <p className="entity-profile-meta">
-                {profile.mode === 'gemini' ? 'Gemini' : 'Heuristic'}
+                {profile.mode === 'heuristic' ? 'Heuristic' : 'AI'}
                 {profile.generatedAt
                   ? ` · ${formatGeneratedAt(profile.generatedAt)}`
                   : ''}
@@ -977,16 +989,13 @@ function EntityPage(props: {
               {profile.error ? (
                 <p className="entity-profile-warn">{profile.error}</p>
               ) : null}
-              {!geminiConfigured ? (
+              {!aiConfigured ? (
                 <div className="entity-key-cta">
                   <p>
-                    Set <code>GEMINI_API_KEY</code> (Google AI Studio) and restart Sombr
-                    for AI dossiers. Until then, this page uses the capture digest and
+                    Open <strong>Sombr → Settings…</strong> (⌘,) to add an AI API key for
+                    richer dossiers. Until then, this page uses the capture digest and
                     links.
                   </p>
-                  <pre className="entity-key-snippet">
-                    {`export GEMINI_API_KEY=…\ncd ~/Documents/GitHub/sombr && npm run dev`}
-                  </pre>
                 </div>
               ) : null}
             </div>
@@ -1014,7 +1023,11 @@ function EntityPage(props: {
           </div>
           <p className="field-hint">
             One-shot scan for new work they’ve created and things published about them,
-            using known links{geminiConfigured ? ' + Gemini' : ' (heuristic — set GEMINI_API_KEY for richer results)'}.
+            using known links
+            {aiConfigured
+              ? ' + AI'
+              : ' (heuristic — add an API key in Settings for richer results)'}
+            .
           </p>
 
           {collectBusy ? (
@@ -1067,7 +1080,7 @@ function EntityPage(props: {
                 </ul>
               )}
               <p className="entity-profile-meta">
-                {collect.mode === 'gemini' ? 'Gemini' : 'Heuristic'}
+                {collect.mode === 'heuristic' ? 'Heuristic' : 'AI'}
                 {collect.collectedAt
                   ? ` · ${formatGeneratedAt(collect.collectedAt)}`
                   : ''}
@@ -1392,5 +1405,163 @@ function LinkPreviewCard(props: {
         </div>
       ) : null}
     </article>
+  )
+}
+
+function SettingsModal(props: {
+  onClose: () => void
+  onSaved: (configured: boolean) => void
+}): React.JSX.Element {
+  const { onClose, onSaved } = props
+  const [apiKey, setApiKey] = useState('')
+  const [baseUrl, setBaseUrl] = useState('')
+  const [model, setModel] = useState('')
+  const [showKey, setShowKey] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [encryptionAvailable, setEncryptionAvailable] = useState(false)
+  const [activeHint, setActiveHint] = useState<string | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    void window.browserNotes
+      .settingsGet()
+      .then((s) => {
+        if (cancelled) return
+        setApiKey(s.apiKey)
+        setBaseUrl(s.baseUrl)
+        setModel(s.model)
+        setEncryptionAvailable(s.encryptionAvailable)
+        if (s.activeSource === 'env' && !s.apiKey) {
+          setActiveHint(
+            `Using env fallback (${s.activeModel || 'model'} @ ${s.activeBaseUrl || 'default'}). Saving a key here takes priority.`
+          )
+        } else if (s.configured && s.activeSource === 'settings') {
+          setActiveHint(`Active: ${s.activeModel || 'model'} @ ${s.activeBaseUrl || 'default'}`)
+        } else {
+          setActiveHint(null)
+        }
+        setLoading(false)
+      })
+      .catch((err) => {
+        if (cancelled) return
+        setError(err instanceof Error ? err.message : String(err))
+        setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  async function save(): Promise<void> {
+    setSaving(true)
+    setError(null)
+    try {
+      const saved = await window.browserNotes.settingsSave({
+        apiKey,
+        baseUrl,
+        model
+      })
+      onSaved(saved.configured)
+      onClose()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="settings-overlay" role="dialog" aria-modal="true" aria-label="Settings">
+      <div className="settings-modal">
+        <header className="settings-modal-header">
+          <h2>Settings</h2>
+          <button type="button" className="ghost" onClick={onClose} disabled={saving}>
+            Cancel
+          </button>
+        </header>
+
+        <p className="settings-lead">
+          Provider-agnostic AI credentials (OpenAI-compatible). Works with OpenAI, Gemini
+          OpenAI-compat proxies, LM Studio, Ollama, and similar gateways.
+        </p>
+
+        {loading ? (
+          <p className="field-hint">Loading…</p>
+        ) : (
+          <div className="settings-fields">
+            <label className="field">
+              <span>API key</span>
+              <div className="settings-key-row">
+                <input
+                  type={showKey ? 'text' : 'password'}
+                  value={apiKey}
+                  onChange={(e) => setApiKey(e.target.value)}
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder="sk-… or provider key"
+                  disabled={saving}
+                />
+                <button
+                  type="button"
+                  className="ghost"
+                  onClick={() => setShowKey((v) => !v)}
+                  disabled={saving}
+                >
+                  {showKey ? 'Hide' : 'Show'}
+                </button>
+              </div>
+            </label>
+
+            <label className="field">
+              <span>Base URL (optional)</span>
+              <input
+                type="text"
+                value={baseUrl}
+                onChange={(e) => setBaseUrl(e.target.value)}
+                spellCheck={false}
+                placeholder="https://api.openai.com/v1"
+                disabled={saving}
+              />
+            </label>
+
+            <label className="field">
+              <span>Model (optional)</span>
+              <input
+                type="text"
+                value={model}
+                onChange={(e) => setModel(e.target.value)}
+                spellCheck={false}
+                placeholder="gpt-4o-mini"
+                disabled={saving}
+              />
+            </label>
+
+            <p className="field-hint">
+              {encryptionAvailable
+                ? 'API key is stored encrypted with the OS keychain (safeStorage).'
+                : 'OS encryption unavailable — key is stored in local settings JSON.'}
+            </p>
+            {activeHint ? <p className="field-hint">{activeHint}</p> : null}
+            {error ? <p className="draft-error">{error}</p> : null}
+          </div>
+        )}
+
+        <footer className="settings-modal-footer">
+          <button type="button" className="ghost" onClick={onClose} disabled={saving}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="submit-btn"
+            disabled={loading || saving}
+            onClick={() => void save()}
+          >
+            {saving ? 'Saving…' : 'Save'}
+          </button>
+        </footer>
+      </div>
+    </div>
   )
 }
