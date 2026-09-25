@@ -12,6 +12,8 @@ Electron macOS app: browse the live web beside an entities library (people / pro
 - Entities as JSON under Electron `userData` (`entities.json`); legacy notes JSON may still exist on disk but is not shown in the UI
 - Entity capture digest: heuristic from URL + title + Readability/meta; optional Gemini when `GEMINI_API_KEY` is set
 - Entity dossier profile: Gemini when keyed, else heuristic from capture digest + links (cached on the entity; Refresh to regenerate)
+- **Manual collect** on the dossier: one-shot findings for created work + coverage (Gemini or heuristic); persisted on the entity
+- Primary links render as Aside-style expandable preview cards (screenshot / og:image / excerpt)
 - Optional agent HTTP when `OPENAI_API_KEY` is set (data layer retained; no persistent notes sidebar)
 
 ## Run (macOS)

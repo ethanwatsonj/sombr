@@ -6,6 +6,7 @@ import type {
   EntityLink,
   EntityType,
   EntitiesStore,
+  LinkPreview,
   NavState,
   PageDigest
 } from '../../preload/index'
@@ -418,6 +419,17 @@ export default function App(): React.JSX.Element {
     })
   }
 
+  async function runManualCollect(entityId: string): Promise<void> {
+    setBusy(true)
+    try {
+      const result = await window.browserNotes.entitiesManualCollect({ entityId })
+      setEntitiesStore(result.store)
+      setGeminiConfigured(result.geminiConfigured)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   function selectEntity(id: string): void {
     setDraftOpen(false)
     setReaderOpen(false)
@@ -751,6 +763,7 @@ export default function App(): React.JSX.Element {
               })
             }}
             onRefresh={() => void loadEntityProfile(selectedEntity.id, true)}
+            onManualCollect={() => runManualCollect(selectedEntity.id)}
             onBack={returnToBrowser}
           />
         ) : (
@@ -803,6 +816,7 @@ function EntityPage(props: {
   onOpenLink: (url: string) => void
   onArchive: () => void
   onRefresh: () => void
+  onManualCollect: () => Promise<void>
   onBack: () => void
 }): React.JSX.Element {
   const {
@@ -822,14 +836,18 @@ function EntityPage(props: {
     onOpenLink,
     onArchive,
     onRefresh,
+    onManualCollect,
     onBack
   } = props
   const [nameDraft, setNameDraft] = useState(entity.name)
   const [descDraft, setDescDraft] = useState(entity.description)
+  const [collectBusy, setCollectBusy] = useState(false)
+  const [collectError, setCollectError] = useState<string | null>(null)
 
   useEffect(() => {
     setNameDraft(entity.name)
     setDescDraft(entity.description)
+    setCollectError(null)
   }, [entity.id, entity.name, entity.description])
 
   const profile: EntityAiProfile | null | undefined =
@@ -841,6 +859,26 @@ function EntityPage(props: {
 
   const primaryLinks = entity.links.slice(0, 3)
   const loading = profileUi.status === 'loading'
+  const collect = entity.manualCollect ?? null
+
+  async function handleManualCollect(): Promise<void> {
+    setCollectBusy(true)
+    setCollectError(null)
+    try {
+      await onManualCollect()
+    } catch (err) {
+      setCollectError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setCollectBusy(false)
+    }
+  }
+
+  function findingKindLabel(kind: string): string {
+    if (kind === 'created') return 'Created'
+    if (kind === 'about') return 'About them'
+    if (kind === 'presence') return 'Presence'
+    return 'Note'
+  }
 
   return (
     <div className="entity-page">
@@ -887,20 +925,7 @@ function EntityPage(props: {
           {primaryLinks.length === 0 ? (
             <p className="field-hint">No links yet — add one below or capture a tab.</p>
           ) : (
-            <ul className="entity-primary-links">
-              {primaryLinks.map((link) => (
-                <li key={link.id}>
-                  <button
-                    type="button"
-                    className="entity-primary-link"
-                    onClick={() => onOpenLink(link.url)}
-                  >
-                    <span className="link-label">{link.label || 'Link'}</span>
-                    <span className="link-url-text">{link.url}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
+            <PrimaryLinkPreviews links={primaryLinks} onOpenLink={onOpenLink} />
           )}
         </section>
 
@@ -971,6 +996,93 @@ function EntityPage(props: {
               <button type="button" className="submit-btn" onClick={onRefresh}>
                 Generate profile
               </button>
+            </div>
+          ) : null}
+        </section>
+
+        <section className="entity-section">
+          <div className="entity-section-head">
+            <h3>Manual collect</h3>
+            <button
+              type="button"
+              className="submit-btn"
+              disabled={busy || collectBusy}
+              onClick={() => void handleManualCollect()}
+            >
+              {collectBusy ? 'Collecting…' : collect ? 'Collect again' : 'Manual collect'}
+            </button>
+          </div>
+          <p className="field-hint">
+            One-shot scan for new work they’ve created and things published about them,
+            using known links{geminiConfigured ? ' + Gemini' : ' (heuristic — set GEMINI_API_KEY for richer results)'}.
+          </p>
+
+          {collectBusy ? (
+            <div className="entity-state entity-state-loading" aria-live="polite">
+              Collecting findings…
+            </div>
+          ) : null}
+
+          {collectError ? (
+            <div className="entity-state entity-state-error" role="alert">
+              <p>{collectError}</p>
+              <button
+                type="button"
+                className="submit-btn"
+                onClick={() => void handleManualCollect()}
+              >
+                Try again
+              </button>
+            </div>
+          ) : null}
+
+          {!collectBusy && !collectError && collect ? (
+            <div className="collect-results">
+              {collect.findings.length === 0 ? (
+                <div className="entity-state">
+                  <p className="field-hint">No findings this run.</p>
+                </div>
+              ) : (
+                <ul className="collect-list">
+                  {collect.findings.map((finding) => (
+                    <li key={finding.id} className="collect-item">
+                      <div className="collect-item-top">
+                        <span className="collect-kind">{findingKindLabel(finding.kind)}</span>
+                        <strong className="collect-title">{finding.title}</strong>
+                      </div>
+                      {finding.snippet ? (
+                        <p className="collect-snippet">{finding.snippet}</p>
+                      ) : null}
+                      {finding.url ? (
+                        <button
+                          type="button"
+                          className="link-url collect-url"
+                          onClick={() => onOpenLink(finding.url!)}
+                        >
+                          {finding.url}
+                        </button>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <p className="entity-profile-meta">
+                {collect.mode === 'gemini' ? 'Gemini' : 'Heuristic'}
+                {collect.collectedAt
+                  ? ` · ${formatGeneratedAt(collect.collectedAt)}`
+                  : ''}
+              </p>
+              {collect.error ? (
+                <p className="entity-profile-warn">{collect.error}</p>
+              ) : null}
+            </div>
+          ) : null}
+
+          {!collectBusy && !collectError && !collect ? (
+            <div className="entity-state">
+              <p className="field-hint">
+                No collect yet — run Manual collect to surface created work and coverage.
+              </p>
             </div>
           ) : null}
         </section>
@@ -1086,5 +1198,199 @@ function EntityPage(props: {
         </footer>
       </article>
     </div>
+  )
+}
+
+function domainOf(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '')
+  } catch {
+    return url
+  }
+}
+
+function PrimaryLinkPreviews(props: {
+  links: EntityLink[]
+  onOpenLink: (url: string) => void
+}): React.JSX.Element {
+  const { links, onOpenLink } = props
+  const [expandedId, setExpandedId] = useState<string | null>(links[0]?.id ?? null)
+
+  useEffect(() => {
+    setExpandedId((prev) => {
+      if (prev && links.some((l) => l.id === prev)) return prev
+      return links[0]?.id ?? null
+    })
+  }, [links])
+
+  return (
+    <div className="link-preview-stack">
+      {links.map((link) => (
+        <LinkPreviewCard
+          key={link.id}
+          link={link}
+          expanded={expandedId === link.id}
+          onToggle={() =>
+            setExpandedId((id) => (id === link.id ? null : link.id))
+          }
+          onOpen={() => onOpenLink(link.url)}
+        />
+      ))}
+    </div>
+  )
+}
+
+function LinkPreviewCard(props: {
+  link: EntityLink
+  expanded: boolean
+  onToggle: () => void
+  onOpen: () => void
+}): React.JSX.Element {
+  const { link, expanded, onToggle, onOpen } = props
+  const [preview, setPreview] = useState<LinkPreview | null>(null)
+  const [status, setStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
+  const [error, setError] = useState<string | null>(null)
+  const [imgBroken, setImgBroken] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+    setStatus('loading')
+    setError(null)
+    setImgBroken(false)
+    void window.browserNotes
+      .linksPreview({ url: link.url })
+      .then((p) => {
+        if (cancelled) return
+        setPreview(p)
+        setStatus('ready')
+      })
+      .catch((err) => {
+        if (cancelled) return
+        const msg = err instanceof Error ? err.message : String(err)
+        setError(msg)
+        setStatus('error')
+        setPreview({
+          url: link.url,
+          title: link.label || domainOf(link.url),
+          domain: domainOf(link.url),
+          description: '',
+          faviconUrl: '',
+          imageUrl: null,
+          screenshotDataUrl: null,
+          source: 'fallback',
+          fetchedAt: new Date().toISOString(),
+          error: msg
+        })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [link.url, link.label])
+
+  async function refreshPreview(): Promise<void> {
+    setStatus('loading')
+    setError(null)
+    setImgBroken(false)
+    try {
+      const p = await window.browserNotes.linksPreview({ url: link.url, force: true })
+      setPreview(p)
+      setStatus('ready')
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      setError(msg)
+      setStatus('error')
+    }
+  }
+
+  const title = preview?.title || link.label || domainOf(link.url)
+  const domain = preview?.domain || domainOf(link.url)
+  const visual = !imgBroken
+    ? preview?.screenshotDataUrl || preview?.imageUrl || null
+    : null
+  const favicon = preview?.faviconUrl || ''
+
+  return (
+    <article className={`link-preview-card${expanded ? ' expanded' : ''}`}>
+      <button type="button" className="link-preview-row" onClick={onToggle}>
+        <span className="link-preview-favicon" aria-hidden="true">
+          {favicon ? (
+            <img
+              src={favicon}
+              alt=""
+              width={16}
+              height={16}
+              onError={(e) => {
+                ;(e.target as HTMLImageElement).style.display = 'none'
+              }}
+            />
+          ) : (
+            <span className="link-preview-favicon-fallback" />
+          )}
+        </span>
+        <span className="link-preview-row-text">
+          <span className="link-preview-title">{title}</span>
+          <span className="link-preview-domain">{domain}</span>
+        </span>
+        <span className="link-preview-chevron" aria-hidden="true">
+          {expanded ? '▴' : '▾'}
+        </span>
+      </button>
+
+      {expanded ? (
+        <div className="link-preview-body">
+          {status === 'loading' && !visual ? (
+            <div className="link-preview-skeleton" aria-live="polite">
+              Loading preview…
+            </div>
+          ) : null}
+
+          {visual ? (
+            <button
+              type="button"
+              className="link-preview-thumb"
+              onClick={onOpen}
+              title="Open in browser"
+            >
+              <img
+                src={visual}
+                alt={`Preview of ${title}`}
+                onError={() => setImgBroken(true)}
+              />
+            </button>
+          ) : status !== 'loading' ? (
+            <button
+              type="button"
+              className="link-preview-thumb link-preview-thumb-empty"
+              onClick={onOpen}
+            >
+              <span>{domain}</span>
+              <span className="field-hint">No thumbnail yet — open in browser</span>
+            </button>
+          ) : null}
+
+          {preview?.description ? (
+            <p className="link-preview-excerpt">{preview.description}</p>
+          ) : null}
+
+          {(error || preview?.error) && !visual ? (
+            <p className="link-preview-warn">{error || preview?.error}</p>
+          ) : null}
+
+          <div className="link-preview-actions">
+            <button type="button" className="submit-btn" onClick={onOpen}>
+              Open in Browser
+            </button>
+            <button
+              type="button"
+              className="ghost"
+              disabled={status === 'loading'}
+              onClick={() => void refreshPreview()}
+            >
+              {status === 'loading' ? 'Fetching…' : 'Refresh preview'}
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </article>
   )
 }

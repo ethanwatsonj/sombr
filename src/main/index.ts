@@ -7,6 +7,7 @@ import {
   shell
 } from 'electron'
 import { join } from 'path'
+import { createHash } from 'crypto'
 import { readFile, writeFile, mkdir } from 'fs/promises'
 import { existsSync } from 'fs'
 import { Readability } from '@mozilla/readability'
@@ -50,6 +51,23 @@ export interface EntityAiProfile {
   error?: string
 }
 
+export type CollectFindingKind = 'created' | 'about' | 'presence' | 'other'
+
+export interface CollectFinding {
+  id: string
+  kind: CollectFindingKind
+  title: string
+  url?: string
+  snippet: string
+}
+
+export interface EntityManualCollect {
+  findings: CollectFinding[]
+  collectedAt: string
+  mode: 'gemini' | 'heuristic'
+  error?: string
+}
+
 export interface Entity {
   id: string
   name: string
@@ -60,6 +78,7 @@ export interface Entity {
   createdAt: string
   updatedAt: string
   aiProfile?: EntityAiProfile | null
+  manualCollect?: EntityManualCollect | null
 }
 
 interface EntitiesStore {
@@ -68,15 +87,31 @@ interface EntitiesStore {
 
 const NOTES_FILE = 'notes-thread.json'
 const ENTITIES_FILE = 'entities.json'
+const PREVIEW_DIR = 'link-previews'
+const PREVIEW_TTL_MS = 1000 * 60 * 60 * 24 * 7
 const DEFAULT_URL = 'https://example.com/'
 const ENTITIES_WIDTH = 240
 const CHROME_HEIGHT = 52
+
+export interface LinkPreview {
+  url: string
+  title: string
+  domain: string
+  description: string
+  faviconUrl: string
+  imageUrl: string | null
+  screenshotDataUrl: string | null
+  source: 'screenshot' | 'og' | 'meta' | 'fallback'
+  fetchedAt: string
+  error?: string
+}
 
 let mainWindow: BrowserWindow | null = null
 let browserView: BrowserView | null = null
 let currentUrl = DEFAULT_URL
 let isLoading = false
 let browserViewVisible = true
+let screenshotQueue: Promise<void> = Promise.resolve()
 
 function geminiApiKey(): string | undefined {
   const key = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY
@@ -91,9 +126,27 @@ function entitiesPath(): string {
   return join(app.getPath('userData'), ENTITIES_FILE)
 }
 
+function previewDir(): string {
+  return join(app.getPath('userData'), PREVIEW_DIR)
+}
+
+function previewKey(url: string): string {
+  return createHash('sha1').update(url.trim()).digest('hex')
+}
+
+function previewMetaPath(url: string): string {
+  return join(previewDir(), `${previewKey(url)}.json`)
+}
+
+function previewShotPath(url: string): string {
+  return join(previewDir(), `${previewKey(url)}.jpg`)
+}
+
 async function ensureUserDataDir(): Promise<void> {
   const dir = app.getPath('userData')
   if (!existsSync(dir)) await mkdir(dir, { recursive: true })
+  const previews = previewDir()
+  if (!existsSync(previews)) await mkdir(previews, { recursive: true })
 }
 
 async function loadNotes(): Promise<NotesStore> {
@@ -132,6 +185,41 @@ function normalizeAiProfile(raw: unknown): EntityAiProfile | null {
   }
 }
 
+function normalizeCollectFinding(raw: unknown): CollectFinding | null {
+  if (!raw || typeof raw !== 'object') return null
+  const f = raw as Partial<CollectFinding>
+  const kind: CollectFindingKind =
+    f.kind === 'created' || f.kind === 'about' || f.kind === 'presence' || f.kind === 'other'
+      ? f.kind
+      : 'other'
+  const title = typeof f.title === 'string' ? f.title.trim() : ''
+  if (!title) return null
+  const snippet = typeof f.snippet === 'string' ? f.snippet.trim() : ''
+  const url = typeof f.url === 'string' && f.url.trim() ? f.url.trim() : undefined
+  return {
+    id: typeof f.id === 'string' && f.id ? f.id : crypto.randomUUID(),
+    kind,
+    title: title.slice(0, 160),
+    url,
+    snippet: snippet.slice(0, 420)
+  }
+}
+
+function normalizeManualCollect(raw: unknown): EntityManualCollect | null {
+  if (!raw || typeof raw !== 'object') return null
+  const c = raw as Partial<EntityManualCollect>
+  const mode = c.mode === 'gemini' || c.mode === 'heuristic' ? c.mode : 'heuristic'
+  const findings = Array.isArray(c.findings)
+    ? c.findings.map(normalizeCollectFinding).filter((f): f is CollectFinding => Boolean(f))
+    : []
+  return {
+    findings,
+    collectedAt: typeof c.collectedAt === 'string' ? c.collectedAt : new Date().toISOString(),
+    mode,
+    error: typeof c.error === 'string' && c.error ? c.error : undefined
+  }
+}
+
 function normalizeEntity(raw: Partial<Entity> & { id: string; name: string }): Entity {
   const type = raw.type
   const validType =
@@ -153,6 +241,12 @@ function normalizeEntity(raw: Partial<Entity> & { id: string; name: string }): E
       : raw.aiProfile !== undefined
         ? normalizeAiProfile(raw.aiProfile)
         : undefined
+  const manualCollect =
+    raw.manualCollect === null
+      ? null
+      : raw.manualCollect !== undefined
+        ? normalizeManualCollect(raw.manualCollect)
+        : undefined
   return {
     id: raw.id,
     name: String(raw.name || '').trim() || 'Untitled',
@@ -162,7 +256,8 @@ function normalizeEntity(raw: Partial<Entity> & { id: string; name: string }): E
     archived: Boolean(raw.archived),
     createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : now,
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : now,
-    ...(aiProfile !== undefined ? { aiProfile } : {})
+    ...(aiProfile !== undefined ? { aiProfile } : {}),
+    ...(manualCollect !== undefined ? { manualCollect } : {})
   }
 }
 
@@ -366,6 +461,242 @@ function labelForUrl(url: string): string {
   }
   if (/portfolio|about|work|projects/i.test(url)) return 'Portfolio'
   return host || 'Link'
+}
+
+function absoluteUrl(href: string, base: string): string {
+  try {
+    return new URL(href, base).href
+  } catch {
+    return ''
+  }
+}
+
+async function loadCachedPreview(url: string): Promise<LinkPreview | null> {
+  try {
+    const raw = await readFile(previewMetaPath(url), 'utf8')
+    const parsed = JSON.parse(raw) as LinkPreview
+    if (!parsed?.url || !parsed.fetchedAt) return null
+    const age = Date.now() - new Date(parsed.fetchedAt).getTime()
+    if (Number.isFinite(age) && age > PREVIEW_TTL_MS) return null
+    if (!parsed.screenshotDataUrl && existsSync(previewShotPath(url))) {
+      const jpg = await readFile(previewShotPath(url))
+      parsed.screenshotDataUrl = `data:image/jpeg;base64,${jpg.toString('base64')}`
+    }
+    return parsed
+  } catch {
+    return null
+  }
+}
+
+async function savePreviewCache(preview: LinkPreview, shot?: Buffer | null): Promise<void> {
+  await ensureUserDataDir()
+  const toStore: LinkPreview = { ...preview, screenshotDataUrl: null }
+  await writeFile(previewMetaPath(preview.url), JSON.stringify(toStore, null, 2), 'utf8')
+  if (shot && shot.length) {
+    await writeFile(previewShotPath(preview.url), shot)
+  }
+}
+
+function parsePreviewHtml(
+  html: string,
+  pageUrl: string
+): {
+  title: string
+  description: string
+  imageUrl: string | null
+  faviconUrl: string
+  siteName: string
+} {
+  try {
+    const { document } = parseHTML(html)
+    const meta = (sel: string): string =>
+      (document.querySelector(sel)?.getAttribute('content') || '').trim()
+    const title =
+      meta('meta[property="og:title"]') ||
+      meta('meta[name="twitter:title"]') ||
+      (document.querySelector('title')?.textContent || '').trim() ||
+      labelForUrl(pageUrl)
+    const description =
+      meta('meta[property="og:description"]') ||
+      meta('meta[name="description"]') ||
+      meta('meta[name="twitter:description"]')
+    const imageRaw =
+      meta('meta[property="og:image"]') ||
+      meta('meta[name="twitter:image"]') ||
+      meta('meta[name="twitter:image:src"]')
+    const imageUrl = imageRaw ? absoluteUrl(imageRaw, pageUrl) || null : null
+    const siteName = meta('meta[property="og:site_name"]')
+    const iconHref =
+      document.querySelector('link[rel="apple-touch-icon"]')?.getAttribute('href') ||
+      document.querySelector('link[rel="icon"]')?.getAttribute('href') ||
+      document.querySelector('link[rel="shortcut icon"]')?.getAttribute('href') ||
+      ''
+    const domain = hostOf(pageUrl)
+    const faviconUrl = iconHref
+      ? absoluteUrl(iconHref, pageUrl)
+      : domain
+        ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=64`
+        : ''
+    // Prefer a short readable excerpt if meta description is empty
+    let excerpt = description
+    if (!excerpt) {
+      const article = parseArticle(html, pageUrl)
+      excerpt = (article?.textContent || '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 220)
+    }
+    return {
+      title: title.slice(0, 160) || domain || 'Untitled',
+      description: excerpt.slice(0, 280),
+      imageUrl,
+      faviconUrl,
+      siteName
+    }
+  } catch {
+    return {
+      title: labelForUrl(pageUrl),
+      description: '',
+      imageUrl: null,
+      faviconUrl: '',
+      siteName: ''
+    }
+  }
+}
+
+async function captureUrlScreenshot(url: string): Promise<Buffer | null> {
+  let shot: Buffer | null = null
+  screenshotQueue = screenshotQueue.then(async () => {
+    shot = await new Promise<Buffer | null>((resolve) => {
+      let settled = false
+      const finish = (buf: Buffer | null): void => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        try {
+          if (!win.isDestroyed()) win.destroy()
+        } catch {
+          /* ignore */
+        }
+        resolve(buf)
+      }
+      const win = new BrowserWindow({
+        show: false,
+        width: 1280,
+        height: 800,
+        backgroundColor: '#ffffff',
+        webPreferences: {
+          sandbox: true,
+          contextIsolation: true,
+          javascript: true,
+          images: true
+        }
+      })
+      const timer = setTimeout(() => finish(null), 14000)
+      win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+      win.webContents.on('did-fail-load', () => finish(null))
+      win.webContents.on('did-finish-load', () => {
+        void (async () => {
+          try {
+            await new Promise((r) => setTimeout(r, 700))
+            const image = await win.webContents.capturePage()
+            const resized = image.resize({ width: 720 })
+            finish(Buffer.from(resized.toJPEG(70)))
+          } catch {
+            finish(null)
+          }
+        })()
+      })
+      void win.loadURL(url).catch(() => finish(null))
+    })
+  })
+  await screenshotQueue
+  return shot
+}
+
+async function fetchLinkPreview(url: string, force = false): Promise<LinkPreview> {
+  let normalized = url.trim()
+  if (!/^https?:\/\//i.test(normalized)) normalized = `https://${normalized}`
+
+  if (!force) {
+    const cached = await loadCachedPreview(normalized)
+    if (cached) return cached
+  }
+
+  const domain = hostOf(normalized)
+  let html = ''
+  try {
+    const res = await fetch(normalized, {
+      redirect: 'follow',
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 SombrPreview/0.1',
+        Accept: 'text/html,application/xhtml+xml'
+      }
+    })
+    if (res.ok) {
+      const ctype = res.headers.get('content-type') || ''
+      if (/html|xml|text\//i.test(ctype) || !ctype) {
+        html = await res.text()
+      }
+    }
+  } catch {
+    html = ''
+  }
+
+  const parsed = html
+    ? parsePreviewHtml(html, normalized)
+    : {
+        title: labelForUrl(normalized),
+        description: '',
+        imageUrl: null as string | null,
+        faviconUrl: domain
+          ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=64`
+          : '',
+        siteName: ''
+      }
+
+  let screenshotDataUrl: string | null = null
+  let shotBuf: Buffer | null = null
+  let source: LinkPreview['source'] = parsed.imageUrl ? 'og' : parsed.description ? 'meta' : 'fallback'
+
+  // Prefer a live page snippet when we don't already have a strong og:image,
+  // or always try once so the dossier feels like Aside previews.
+  if (!parsed.imageUrl || force) {
+    shotBuf = await captureUrlScreenshot(normalized)
+    if (shotBuf?.length) {
+      screenshotDataUrl = `data:image/jpeg;base64,${shotBuf.toString('base64')}`
+      source = 'screenshot'
+    }
+  }
+
+  // If screenshot failed but og:image exists, keep og.
+  if (!screenshotDataUrl && parsed.imageUrl) source = 'og'
+
+  const preview: LinkPreview = {
+    url: normalized,
+    title: (parsed.siteName && parsed.title.includes(parsed.siteName)
+      ? parsed.title
+      : parsed.title) || domain || 'Untitled',
+    domain: domain || 'link',
+    description: parsed.description,
+    faviconUrl: parsed.faviconUrl,
+    imageUrl: parsed.imageUrl,
+    screenshotDataUrl,
+    source,
+    fetchedAt: new Date().toISOString(),
+    error: !html && !screenshotDataUrl && !parsed.imageUrl
+      ? 'Could not load a preview for this URL.'
+      : undefined
+  }
+
+  try {
+    await savePreviewCache(preview, shotBuf)
+  } catch {
+    /* cache best-effort */
+  }
+
+  return preview
 }
 
 function isPresenceCandidate(url: string, pageUrl: string): boolean {
@@ -757,6 +1088,213 @@ Do not invent URLs. Prefer grounded claims from the digest and link hosts/labels
   }
 }
 
+function classifyLinkForCollect(link: EntityLink): CollectFindingKind {
+  const host = hostOf(link.url)
+  const label = (link.label || '').toLowerCase()
+  const blob = `${label} ${host} ${link.url}`.toLowerCase()
+  if (
+    /(medium|substack|blog|writing|essay|article|newsletter)/i.test(blob) ||
+    /\/(blog|posts|writing|essays)\b/i.test(link.url)
+  ) {
+    return 'created'
+  }
+  if (/(youtube|vimeo|talk|conference|speaker|keynote|podcast)/i.test(blob)) {
+    return 'created'
+  }
+  if (/(github|gitlab|app|product|demo|docs\.|npmjs)/i.test(blob)) {
+    return 'created'
+  }
+  if (/(portfolio|behance|dribbble|read\.cv|notion\.site)/i.test(blob)) {
+    return 'created'
+  }
+  if (/(linkedin|twitter|x\.com|instagram|mastodon|bsky)/i.test(blob)) {
+    return 'presence'
+  }
+  if (/(news|press|interview|feature|about|wikipedia)/i.test(blob)) {
+    return 'about'
+  }
+  return 'presence'
+}
+
+function buildHeuristicManualCollect(entity: Entity): EntityManualCollect {
+  const findings: CollectFinding[] = []
+  const seen = new Set<string>()
+
+  for (const link of entity.links) {
+    const key = link.url.replace(/\/$/, '').toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    const kind = classifyLinkForCollect(link)
+    const host = hostOf(link.url)
+    const label = link.label || labelForUrl(link.url)
+    const title =
+      kind === 'created'
+        ? `Work / presence: ${label}`
+        : kind === 'about'
+          ? `Coverage: ${label}`
+          : `Online presence: ${label}`
+    const snippet =
+      kind === 'created'
+        ? `Linked ${host || 'site'} looks like something ${entity.name} created or maintains (${label}).`
+        : kind === 'about'
+          ? `Possible coverage or profile write-up about ${entity.name} on ${host || 'the web'}.`
+          : `Known ${label} presence for ${entity.name}${host ? ` on ${host}` : ''}.`
+    findings.push({
+      id: crypto.randomUUID(),
+      kind,
+      title: title.slice(0, 160),
+      url: link.url,
+      snippet: snippet.slice(0, 420)
+    })
+  }
+
+  const digestLines = entity.description
+    .split(/\n+/)
+    .map((l) => l.trim())
+    .filter((l) => l && !/^Presence scan:/i.test(l))
+  for (const line of digestLines.slice(0, 3)) {
+    findings.push({
+      id: crypto.randomUUID(),
+      kind: 'other',
+      title: 'From capture digest',
+      snippet: line.slice(0, 420)
+    })
+  }
+
+  if (!findings.length) {
+    findings.push({
+      id: crypto.randomUUID(),
+      kind: 'other',
+      title: 'Nothing to collect yet',
+      snippet: `Add links or a capture digest for ${entity.name}, then run Manual collect again. Set GEMINI_API_KEY for richer web-style findings.`
+    })
+  }
+
+  // Prefer a mix: created first, then about, then presence
+  const order: CollectFindingKind[] = ['created', 'about', 'presence', 'other']
+  findings.sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind))
+
+  return {
+    findings: findings.slice(0, 12),
+    collectedAt: new Date().toISOString(),
+    mode: 'heuristic',
+    error: geminiApiKey()
+      ? undefined
+      : 'No GEMINI_API_KEY — heuristic collect from known links and digest only.'
+  }
+}
+
+async function runManualCollect(entity: Entity): Promise<EntityManualCollect> {
+  const heuristic = buildHeuristicManualCollect(entity)
+  const apiKey = geminiApiKey()
+  if (!apiKey) return heuristic
+
+  const model = process.env.GEMINI_MODEL || 'gemini-2.0-flash'
+  const linksBlock = entity.links
+    .map((l) => `- ${l.label || labelForUrl(l.url)}: ${l.url}`)
+    .join('\n')
+  const prompt = `You help maintain a lightweight CRM dossier.
+One-shot collect for this entity. Return ONLY JSON:
+{
+  "findings": [
+    {
+      "kind": "created" | "about" | "presence" | "other",
+      "title": string,
+      "url": string | null,
+      "snippet": string
+    }
+  ]
+}
+
+Rules:
+- "created" = work they made (apps, writing, videos, talks, portfolio pieces)
+- "about" = coverage / mentions published about them
+- "presence" = social / profile hubs
+- Prefer grounded items from the provided links + digest. You may suggest plausible search angles as findings WITHOUT inventing fake URLs (omit url or set null).
+- 3–8 findings max. Concise titles and snippets.
+
+Entity name: ${entity.name}
+Type: ${entity.type ?? 'unknown'}
+Digest:
+${entity.description || '(none)'}
+Links:
+${linksBlock || '(none)'}`
+
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          generationConfig: { temperature: 0.3 }
+        })
+      }
+    )
+    if (!res.ok) {
+      const errText = await res.text()
+      return {
+        ...heuristic,
+        error: `Gemini error ${res.status}: ${errText.slice(0, 160)}`
+      }
+    }
+    const data = (await res.json()) as {
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>
+    }
+    const text = data.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || ''
+    const jsonMatch = text.match(/\{[\s\S]*\}/)
+    if (!jsonMatch) {
+      return { ...heuristic, error: 'Gemini returned no JSON — showing heuristic collect.' }
+    }
+    const parsed = JSON.parse(jsonMatch[0]) as { findings?: unknown }
+    const findings = Array.isArray(parsed.findings)
+      ? parsed.findings
+          .map((item) => {
+            if (!item || typeof item !== 'object') return null
+            const row = item as {
+              kind?: string
+              title?: string
+              url?: string | null
+              snippet?: string
+            }
+            return normalizeCollectFinding({
+              id: crypto.randomUUID(),
+              kind: row.kind,
+              title: row.title,
+              url: row.url || undefined,
+              snippet: row.snippet
+            })
+          })
+          .filter((f): f is CollectFinding => Boolean(f))
+      : []
+
+    // Merge: Gemini first, then heuristic URLs not already listed
+    const merged: CollectFinding[] = [...findings]
+    const seen = new Set(
+      merged
+        .map((f) => (f.url ? f.url.replace(/\/$/, '').toLowerCase() : ''))
+        .filter(Boolean)
+    )
+    for (const h of heuristic.findings) {
+      if (!h.url) continue
+      const key = h.url.replace(/\/$/, '').toLowerCase()
+      if (seen.has(key)) continue
+      seen.add(key)
+      merged.push(h)
+    }
+
+    return {
+      findings: merged.slice(0, 12),
+      collectedAt: new Date().toISOString(),
+      mode: 'gemini'
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    return { ...heuristic, error: `Gemini request failed: ${msg}` }
+  }
+}
+
 async function digestCurrentPage(): Promise<PageDigest> {
   const { html, url, title } = await extractPageHtml()
   const article = parseArticle(html, url)
@@ -966,6 +1504,7 @@ function registerIpc(): void {
         links?: EntityLink[]
         archived?: boolean
         aiProfile?: EntityAiProfile | null
+        manualCollect?: EntityManualCollect | null
       }
     ) => {
       const store = await loadEntities()
@@ -981,6 +1520,8 @@ function registerIpc(): void {
         links: payload.links !== undefined ? payload.links : prev.links,
         archived: payload.archived !== undefined ? payload.archived : prev.archived,
         aiProfile: payload.aiProfile !== undefined ? payload.aiProfile : prev.aiProfile,
+        manualCollect:
+          payload.manualCollect !== undefined ? payload.manualCollect : prev.manualCollect,
         createdAt: prev.createdAt,
         updatedAt: new Date().toISOString()
       })
@@ -1010,6 +1551,29 @@ function registerIpc(): void {
     }
   )
 
+  ipcMain.handle(
+    'entities:manual-collect',
+    async (_e, payload: { entityId: string }) => {
+      const store = await loadEntities()
+      const idx = store.entities.findIndex((e) => e.id === payload.entityId)
+      if (idx === -1) throw new Error('Entity not found')
+      const entity = store.entities[idx]
+      const collect = await runManualCollect(entity)
+      const next = normalizeEntity({
+        ...entity,
+        manualCollect: collect,
+        updatedAt: new Date().toISOString()
+      })
+      store.entities[idx] = next
+      await saveEntities(store)
+      return {
+        store,
+        collect,
+        geminiConfigured: Boolean(geminiApiKey())
+      }
+    }
+  )
+
   ipcMain.handle('gemini:status', async () => ({
     configured: Boolean(geminiApiKey()),
     model: process.env.GEMINI_MODEL || 'gemini-2.0-flash'
@@ -1019,6 +1583,15 @@ function registerIpc(): void {
     setBrowserViewVisible(Boolean(visible))
     return { visible: browserViewVisible }
   })
+
+  ipcMain.handle(
+    'links:preview',
+    async (_e, payload: { url: string; force?: boolean }) => {
+      const url = String(payload?.url || '').trim()
+      if (!url) throw new Error('URL required')
+      return fetchLinkPreview(url, Boolean(payload?.force))
+    }
+  )
 
   ipcMain.handle('nav:go', async (_e, url: string) => {
     if (!browserView) return

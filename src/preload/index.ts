@@ -32,6 +32,23 @@ export interface EntityAiProfile {
   error?: string
 }
 
+export type CollectFindingKind = 'created' | 'about' | 'presence' | 'other'
+
+export interface CollectFinding {
+  id: string
+  kind: CollectFindingKind
+  title: string
+  url?: string
+  snippet: string
+}
+
+export interface EntityManualCollect {
+  findings: CollectFinding[]
+  collectedAt: string
+  mode: 'gemini' | 'heuristic'
+  error?: string
+}
+
 export interface Entity {
   id: string
   name: string
@@ -42,6 +59,7 @@ export interface Entity {
   createdAt: string
   updatedAt: string
   aiProfile?: EntityAiProfile | null
+  manualCollect?: EntityManualCollect | null
 }
 
 export interface EntitiesStore {
@@ -71,6 +89,19 @@ export interface PageDigest {
   linkLabel: string
   candidateLinks: PresenceLink[]
   mode: 'heuristic' | 'gemini'
+}
+
+export interface LinkPreview {
+  url: string
+  title: string
+  domain: string
+  description: string
+  faviconUrl: string
+  imageUrl: string | null
+  screenshotDataUrl: string | null
+  source: 'screenshot' | 'og' | 'meta' | 'fallback'
+  fetchedAt: string
+  error?: string
 }
 
 const api = {
@@ -111,10 +142,21 @@ const api = {
     profile: EntityAiProfile
     geminiConfigured: boolean
   }> => ipcRenderer.invoke('entities:profile', payload),
+  entitiesManualCollect: (payload: {
+    entityId: string
+  }): Promise<{
+    store: EntitiesStore
+    collect: EntityManualCollect
+    geminiConfigured: boolean
+  }> => ipcRenderer.invoke('entities:manual-collect', payload),
   geminiStatus: (): Promise<{ configured: boolean; model: string }> =>
     ipcRenderer.invoke('gemini:status'),
   browserSetVisible: (visible: boolean): Promise<{ visible: boolean }> =>
     ipcRenderer.invoke('browser:set-visible', visible),
+  linksPreview: (payload: {
+    url: string
+    force?: boolean
+  }): Promise<LinkPreview> => ipcRenderer.invoke('links:preview', payload),
   navGo: (url: string): Promise<void> => ipcRenderer.invoke('nav:go', url),
   navBack: (): Promise<void> => ipcRenderer.invoke('nav:back'),
   navForward: (): Promise<void> => ipcRenderer.invoke('nav:forward'),
