@@ -1,0 +1,103 @@
+/* Sombr design tokens — edit here to restyle the app */
+
+:root {
+  color-scheme: light;
+
+  /* Color */
+  --color-bg: #fafafa;
+  --color-fg: #0a0a0a;
+  --color-muted: #666666;
+  --color-border: #eaeaea;
+  --color-border-strong: #d4d4d4;
+  --color-primary: #0a0a0a;
+  --color-primary-fg: #fafafa;
+  --color-panel: #fafafa;
+  --color-chrome: #fafafa;
+  --color-hover: #f2f2f2;
+  --color-selected: #ebebeb;
+  --color-surface: #ffffff;
+  --color-clip: #f5f5f5;
+  --color-danger: #b91c1c;
+  --color-warn: #9a3412;
+  --color-overlay: rgba(10, 10, 10, 0.35);
+
+  /* Type */
+  --font-sans:
+    'Plus Jakarta Sans',
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    sans-serif;
+  --font-size-xs: 10px;
+  --font-size-sm: 11px;
+  --font-size-md: 12px;
+  --font-size-base: 13px;
+  --font-size-lg: 15px;
+  --font-size-xl: 16px;
+  --font-size-2xl: 17px;
+  --font-size-3xl: 28px;
+  --font-size-4xl: 34px;
+  --font-size-5xl: 40px;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 560;
+  --font-weight-bold: 600;
+  --letter-tight: -0.01em;
+  --letter-tighter: -0.02em;
+  --letter-display: -0.03em;
+  --letter-masthead: -0.04em;
+  --letter-kicker: 0.04em;
+  --letter-wide: 0.08em;
+
+  /* Space */
+  --space-1: 2px;
+  --space-2: 4px;
+  --space-3: 6px;
+  --space-4: 8px;
+  --space-5: 10px;
+  --space-6: 12px;
+  --space-7: 14px;
+  --space-8: 16px;
+  --space-9: 18px;
+  --space-10: 20px;
+  --space-12: 24px;
+  --space-14: 28px;
+  --space-16: 32px;
+  --space-20: 48px;
+  --space-24: 64px;
+
+  /* Radius */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 10px;
+  --radius-2xl: 12px;
+  --radius-pill: 999px;
+
+  /* Layout / chrome */
+  --sidebar-width: 240px;
+  --chrome-height: 52px;
+  --control-height: 28px;
+  --control-height-sm: 26px;
+  --icon-button-size: 28px;
+  --traffic-pad: 72px;
+  --dossier-max: 44rem;
+
+  /* Legacy aliases used by feature CSS */
+  --bg: var(--color-bg);
+  --panel: var(--color-panel);
+  --border: var(--color-border);
+  --text: var(--color-fg);
+  --muted: var(--color-muted);
+  --primary: var(--color-primary);
+  --primary-fg: var(--color-primary-fg);
+  --chrome: var(--color-chrome);
+  --hover: var(--color-hover);
+  --selected: var(--color-selected);
+  --clip: var(--color-clip);
+  --agent: var(--color-clip);
+  --radius: var(--radius-md);
+
+  font-family: var(--font-sans);
+  font-feature-settings: 'ss01' on, 'cv11' on;
+  -webkit-font-smoothing: antialiased;
+}

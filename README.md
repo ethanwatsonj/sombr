@@ -1,19 +1,16 @@
 # Sombr
 
-Electron macOS app: browse the live web beside an entities library (people / projects / areas), flip into Safari-like Reader, and capture the current tab into an entity with a lightweight presence scan. Selecting an entity opens a full-pane dossier with an AI (or heuristic) profile.
-
-**Design system work is deferred** until this interaction loop is proven.
+Electron macOS app: browse the live web beside an entities library (people / projects / areas), flip into Safari-like Reader, and capture the current tab into an entity with a lightweight presence scan. Selecting an entity opens a full-pane newspaper dossier.
 
 ## Stack
 
 - electron-vite + React + TypeScript
+- **Design system:** CSS tokens + Tailwind CSS v4 + Base UI + local `src/renderer/src/ui/` (Kumo-style architecture; not `@cloudflare/kumo`)
+- Plus Jakarta Sans
 - Chromium `BrowserView` for real browsing
 - Mozilla Readability + DOMPurify for Reader
-- Entities as JSON under Electron `userData` (`entities.json`); legacy notes JSON may still exist on disk but is not shown in the UI
-- **Settings…** (`⌘,`) — provider-agnostic AI API key / base URL / model (OpenAI-compatible); encrypted with `safeStorage` when available
-- Entity AI (profile, Manual collect, digest refine) uses Settings first, then env (`OPENAI_*` / `GEMINI_*`) as fallback
-- Primary links render as Aside-style expandable preview cards (screenshot / og:image / excerpt)
-- Optional notes/agent data layer retained (no persistent notes sidebar)
+- Entities as JSON under Electron `userData` (`entities.json`)
+- **Settings…** (`⌘,`) — provider-agnostic AI API key / base URL / model (OpenAI-compatible)
 
 ## Run (macOS)
 
@@ -23,24 +20,27 @@ npm install
 npm run dev
 ```
 
-Configure AI via **Sombr → Settings…**, or optionally via env:
+Configure AI via **Sombr → Settings…**, or optionally via env (`OPENAI_*` / `GEMINI_*`).
 
-```bash
-export OPENAI_API_KEY=...
-export OPENAI_BASE_URL=https://api.openai.com/v1   # or local / Gemini OpenAI-compat proxy
-export OPENAI_MODEL=gpt-4o-mini
-# or:
-export GEMINI_API_KEY=...
-export GEMINI_MODEL=gemini-2.0-flash
-npm run dev
+## Frontend layout
+
 ```
+src/renderer/src/
+  App.tsx                 # shell: state + IPC wiring
+  styles/tokens.css       # edit colors/type/space here
+  styles/index.css        # Tailwind + theme
+  styles/app.css          # feature layout classes
+  ui/                     # Button, Input, IconButton, Surface, Text…
+  features/               # entities-sidebar, entity-page, browser-chrome, capture-draft, settings
+  lib/                    # cn, classifyLink, formatters
+```
+
+See [`src/renderer/src/ui/README.md`](src/renderer/src/ui/README.md) for how to add a component.
 
 ## Layout
 
-- **Left (~240px):** Entities — exploded-asterisk control digests the current tab into a capture draft → Confirm creates the entity and runs a presence scan. **File → Open Archive…** (`⌘⇧A`) shows archived entities.
-- **Center (flex):** traffic-lights-only title bar (`hiddenInset`), address chrome, Reader, live page (BrowserView). Selecting an entity **replaces** the browser with a full dossier (link previews, AI profile, Manual collect).
-
-macOS menu bar app name is **Sombr**. Geist near-black chrome.
+- **Left (~240px):** Entities — exploded-asterisk captures the current tab into a draft → Confirm. **File → Open Archive…** (`⌘⇧A`) for archived entities.
+- **Center:** traffic-lights-only title bar, address chrome, Reader, live page. Selecting an entity replaces the browser with the newspaper dossier.
 
 ## GitHub
 
