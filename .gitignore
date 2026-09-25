@@ -7,3 +7,4 @@ out
 .env.*
 !.env.example
 .agent-write-test
+*.tsbuildinfo
