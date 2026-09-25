@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react'
 import DOMPurify from 'dompurify'
 import type {
+  CollectFinding,
   Entity,
   EntityAiProfile,
   EntityLink,
@@ -38,11 +39,90 @@ type ProfileUiState =
   | { status: 'ready'; profile: EntityAiProfile; aiConfigured: boolean }
   | { status: 'error'; message: string; profile?: EntityAiProfile | null }
 
+type QuickLinkKind =
+  | 'linkedin'
+  | 'youtube'
+  | 'x'
+  | 'github'
+  | 'substack'
+  | 'portfolio'
+  | 'other'
+
+const QUICK_LINK_ORDER: QuickLinkKind[] = [
+  'linkedin',
+  'youtube',
+  'x',
+  'github',
+  'substack',
+  'portfolio',
+  'other'
+]
+
+const QUICK_LINK_LABELS: Record<QuickLinkKind, string> = {
+  linkedin: 'LinkedIn',
+  youtube: 'YouTube',
+  x: 'X',
+  github: 'GitHub',
+  substack: 'Substack',
+  portfolio: 'Portfolio',
+  other: 'Link'
+}
+
 function typeLabel(type: EntityType | null): string {
   if (type === 'person') return 'Person'
   if (type === 'project') return 'Project'
   if (type === 'area') return 'Area'
   return 'Untyped'
+}
+
+function classifyLink(url: string): QuickLinkKind {
+  let host = ''
+  try {
+    host = new URL(url).hostname.replace(/^www\./, '').toLowerCase()
+  } catch {
+    host = url.toLowerCase()
+  }
+  if (/(^|\.)linkedin\.com$/.test(host)) return 'linkedin'
+  if (/(^|\.)youtube\.com$/.test(host) || /(^|\.)youtu\.be$/.test(host)) return 'youtube'
+  if (/(^|\.)x\.com$/.test(host) || /(^|\.)twitter\.com$/.test(host)) return 'x'
+  if (/(^|\.)github\.com$/.test(host)) return 'github'
+  if (/(^|\.)substack\.com$/.test(host)) return 'substack'
+  if (
+    /portfolio|read\.cv|notion\.site|about\.me|carrd\.co|behance\.net|dribbble\.com/i.test(
+      host
+    ) ||
+    /\/(portfolio|about|work|projects)\b/i.test(url)
+  ) {
+    return 'portfolio'
+  }
+  return 'other'
+}
+
+function wireKicker(kind: CollectFinding['kind']): string {
+  if (kind === 'created') return 'New work'
+  if (kind === 'about') return 'About them'
+  if (kind === 'presence') return 'On the internet'
+  return 'Note'
+}
+
+function deckFromEntity(
+  entity: Entity,
+  profile: EntityAiProfile | null | undefined
+): string {
+  const blurb = profile?.blurb?.trim()
+  if (blurb) return blurb
+  const desc = entity.description.trim()
+  if (!desc) return ''
+  const first = desc.split(/\n+/).map((l) => l.trim()).find(Boolean) || ''
+  return first.length > 220 ? `${first.slice(0, 217)}…` : first
+}
+
+function sortQuickLinks(links: EntityLink[]): EntityLink[] {
+  return [...links].sort((a, b) => {
+    const ka = QUICK_LINK_ORDER.indexOf(classifyLink(a.url))
+    const kb = QUICK_LINK_ORDER.indexOf(classifyLink(b.url))
+    return ka - kb
+  })
 }
 
 function normalizeUrl(raw: string): string {
@@ -389,6 +469,7 @@ export default function App(): React.JSX.Element {
       description?: string
       links?: EntityLink[]
       archived?: boolean
+      pinnedFindingIds?: string[]
     }
   ): Promise<void> {
     setBusy(true)
@@ -769,6 +850,19 @@ export default function App(): React.JSX.Element {
             }}
             onRefresh={() => void loadEntityProfile(selectedEntity.id, true)}
             onManualCollect={() => runManualCollect(selectedEntity.id)}
+            onPinFinding={(findingId) => {
+              const pinned = selectedEntity.pinnedFindingIds ?? []
+              if (pinned.includes(findingId) || pinned.length >= 3) return
+              void patchEntity(selectedEntity.id, {
+                pinnedFindingIds: [...pinned, findingId].slice(0, 3)
+              })
+            }}
+            onUnpinFinding={(findingId) => {
+              const pinned = selectedEntity.pinnedFindingIds ?? []
+              void patchEntity(selectedEntity.id, {
+                pinnedFindingIds: pinned.filter((id) => id !== findingId)
+              })
+            }}
             onBack={returnToBrowser}
           />
         ) : (
@@ -829,6 +923,8 @@ function EntityPage(props: {
   onArchive: () => void
   onRefresh: () => void
   onManualCollect: () => Promise<void>
+  onPinFinding: (findingId: string) => void
+  onUnpinFinding: (findingId: string) => void
   onBack: () => void
 }): React.JSX.Element {
   const {
@@ -849,6 +945,8 @@ function EntityPage(props: {
     onArchive,
     onRefresh,
     onManualCollect,
+    onPinFinding,
+    onUnpinFinding,
     onBack
   } = props
   const [nameDraft, setNameDraft] = useState(entity.name)
@@ -869,9 +967,23 @@ function EntityPage(props: {
         ? profileUi.profile
         : entity.aiProfile
 
-  const primaryLinks = entity.links.slice(0, 3)
   const loading = profileUi.status === 'loading'
   const collect = entity.manualCollect ?? null
+  const findings = collect?.findings ?? []
+  const pinnedIds = entity.pinnedFindingIds ?? []
+  const pinnedFindings = pinnedIds
+    .map((id) => findings.find((f) => f.id === id))
+    .filter((f): f is CollectFinding => Boolean(f))
+  const feedFindings = [...findings]
+    .filter((f) => !pinnedIds.includes(f.id))
+    .sort((a, b) => {
+      const ta = Date.parse(a.foundAt || '') || 0
+      const tb = Date.parse(b.foundAt || '') || 0
+      return tb - ta
+    })
+  const quickLinks = sortQuickLinks(entity.links)
+  const deck = deckFromEntity(entity, profile)
+  const canPinMore = pinnedFindings.length < 3
 
   async function handleManualCollect(): Promise<void> {
     setCollectBusy(true)
@@ -885,23 +997,38 @@ function EntityPage(props: {
     }
   }
 
-  function findingKindLabel(kind: string): string {
-    if (kind === 'created') return 'Created'
-    if (kind === 'about') return 'About them'
-    if (kind === 'presence') return 'Presence'
-    return 'Note'
-  }
-
   return (
     <div className="entity-page">
-      <article className="entity-dossier">
-        <header className="entity-dossier-header">
-          <div className="entity-dossier-kicker">
-            <span className="entity-type-pill">{typeLabel(entity.type)}</span>
+      <article className="entity-dossier entity-newspaper">
+        <header className="entity-masthead">
+          <div className="entity-masthead-nav">
             <button type="button" className="ghost" onClick={onBack}>
               ← Browser
             </button>
+            <div className="entity-masthead-actions">
+              <button
+                type="button"
+                className="ghost quiet-action"
+                disabled={busy || collectBusy}
+                onClick={() => void handleManualCollect()}
+              >
+                {collectBusy ? 'Collecting…' : 'Manual collect'}
+              </button>
+              <button
+                type="button"
+                className="ghost quiet-action"
+                disabled={busy || loading}
+                onClick={onRefresh}
+              >
+                {loading ? 'Refreshing…' : 'Refresh'}
+              </button>
+              <button type="button" className="ghost" disabled={busy} onClick={onArchive}>
+                {entity.archived ? 'Unarchive' : 'Archive'}
+              </button>
+            </div>
           </div>
+
+          <p className="entity-masthead-type">{typeLabel(entity.type)}</p>
           <input
             className="entity-dossier-title"
             value={nameDraft}
@@ -914,53 +1041,14 @@ function EntityPage(props: {
             disabled={busy}
             aria-label="Entity name"
           />
-          <label className="entity-type-field">
-            <span>Type</span>
-            <select
-              value={entity.type ?? ''}
-              onChange={(e) => {
-                const v = e.target.value
-                onType(v === '' ? null : (v as EntityType))
-              }}
-              disabled={busy}
-            >
-              <option value="">No type</option>
-              <option value="person">Person</option>
-              <option value="project">Project</option>
-              <option value="area">Area</option>
-            </select>
-          </label>
-        </header>
 
-        <section className="entity-section">
-          <h3>Primary links</h3>
-          {primaryLinks.length === 0 ? (
-            <p className="field-hint">No links yet — add one below or capture a tab.</p>
-          ) : (
-            <PrimaryLinkPreviews links={primaryLinks} onOpenLink={onOpenLink} />
-          )}
-        </section>
-
-        <section className="entity-section">
-          <div className="entity-section-head">
-            <h3>Profile</h3>
-            <button
-              type="button"
-              className="ghost"
-              disabled={busy || loading}
-              onClick={onRefresh}
-            >
-              {loading ? 'Refreshing…' : 'Refresh'}
-            </button>
-          </div>
-
-          {loading && !profile?.blurb ? (
-            <div className="entity-state entity-state-loading" aria-live="polite">
+          {loading && !deck ? (
+            <p className="entity-deck entity-deck-loading" aria-live="polite">
               Building dossier…
-            </div>
+            </p>
           ) : null}
 
-          {profileUi.status === 'error' && !profile?.blurb ? (
+          {profileUi.status === 'error' && !deck ? (
             <div className="entity-state entity-state-error" role="alert">
               <p>{profileUi.message}</p>
               <button type="button" className="submit-btn" onClick={onRefresh}>
@@ -969,66 +1057,105 @@ function EntityPage(props: {
             </div>
           ) : null}
 
-          {profile?.blurb ? (
-            <div className="entity-profile">
-              <p className="entity-blurb">{profile.blurb}</p>
-              {profile.facts.length > 0 ? (
-                <ul className="entity-facts">
-                  {profile.facts.map((fact) => (
-                    <li key={fact}>{fact}</li>
-                  ))}
-                </ul>
-              ) : null}
-              <p className="entity-profile-meta">
-                {profile.mode === 'heuristic' ? 'Heuristic' : 'AI'}
-                {profile.generatedAt
-                  ? ` · ${formatGeneratedAt(profile.generatedAt)}`
-                  : ''}
-                {loading ? ' · updating…' : ''}
-              </p>
-              {profile.error ? (
-                <p className="entity-profile-warn">{profile.error}</p>
-              ) : null}
-              {!aiConfigured ? (
-                <div className="entity-key-cta">
-                  <p>
-                    Open <strong>Sombr → Settings…</strong> (⌘,) to add an AI API key for
-                    richer dossiers. Until then, this page uses the capture digest and
-                    links.
-                  </p>
-                </div>
-              ) : null}
-            </div>
-          ) : !loading && profileUi.status !== 'error' ? (
-            <div className="entity-state">
-              <p className="field-hint">No profile yet.</p>
-              <button type="button" className="submit-btn" onClick={onRefresh}>
-                Generate profile
-              </button>
-            </div>
+          {deck ? <p className="entity-deck">{deck}</p> : null}
+
+          {!deck && !loading && profileUi.status !== 'error' ? (
+            <p className="entity-deck entity-deck-empty">
+              No deck yet — refresh the profile or add a capture digest.
+            </p>
           ) : null}
+
+          {profile?.error ? (
+            <p className="entity-profile-warn">{profile.error}</p>
+          ) : null}
+          {!aiConfigured ? (
+            <p className="entity-profile-meta">
+              Open Sombr → Settings… (⌘,) for richer AI dossiers.
+            </p>
+          ) : null}
+        </header>
+
+        {quickLinks.length > 0 ? (
+          <nav className="entity-quick-links" aria-label="Quick links">
+            {quickLinks.map((link) => {
+              const kind = classifyLink(link.url)
+              const label =
+                kind === 'other'
+                  ? link.label || QUICK_LINK_LABELS.other
+                  : QUICK_LINK_LABELS[kind]
+              return (
+                <button
+                  key={link.id}
+                  type="button"
+                  className="quick-link-chip"
+                  title={link.url}
+                  onClick={() => onOpenLink(link.url)}
+                >
+                  <span className="quick-link-kind">{label}</span>
+                </button>
+              )
+            })}
+          </nav>
+        ) : null}
+
+        <section className="entity-section entity-pinned">
+          <div className="entity-section-head">
+            <h3>Pinned</h3>
+            <span className="entity-section-meta">{pinnedFindings.length}/3</span>
+          </div>
+          {pinnedFindings.length === 0 ? (
+            <p className="field-hint">
+              Pin up to three findings from the feed to keep them above the fold.
+            </p>
+          ) : (
+            <ul className="pinned-list">
+              {pinnedFindings.map((finding) => (
+                <li key={finding.id} className="pinned-card">
+                  <div className="pinned-card-top">
+                    <span className="wire-kicker">{wireKicker(finding.kind)}</span>
+                    <button
+                      type="button"
+                      className="ghost quiet-action"
+                      disabled={busy}
+                      onClick={() => onUnpinFinding(finding.id)}
+                    >
+                      Unpin
+                    </button>
+                  </div>
+                  <strong className="pinned-title">{finding.title}</strong>
+                  {finding.snippet ? (
+                    <p className="pinned-snippet">{finding.snippet}</p>
+                  ) : null}
+                  {finding.url ? (
+                    <PrimaryLinkPreviews
+                      links={[
+                        {
+                          id: finding.id,
+                          url: finding.url,
+                          label: finding.title
+                        }
+                      ]}
+                      onOpenLink={onOpenLink}
+                    />
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
 
-        <section className="entity-section">
+        <section className="entity-section entity-feed">
           <div className="entity-section-head">
-            <h3>Manual collect</h3>
+            <h3>Feed</h3>
             <button
               type="button"
-              className="submit-btn"
+              className="ghost quiet-action"
               disabled={busy || collectBusy}
               onClick={() => void handleManualCollect()}
             >
               {collectBusy ? 'Collecting…' : collect ? 'Collect again' : 'Manual collect'}
             </button>
           </div>
-          <p className="field-hint">
-            One-shot scan for new work they’ve created and things published about them,
-            using known links
-            {aiConfigured
-              ? ' + AI'
-              : ' (heuristic — add an API key in Settings for richer results)'}
-            .
-          </p>
 
           {collectBusy ? (
             <div className="entity-state entity-state-loading" aria-live="polite">
@@ -1049,166 +1176,197 @@ function EntityPage(props: {
             </div>
           ) : null}
 
-          {!collectBusy && !collectError && collect ? (
-            <div className="collect-results">
-              {collect.findings.length === 0 ? (
-                <div className="entity-state">
-                  <p className="field-hint">No findings this run.</p>
-                </div>
-              ) : (
-                <ul className="collect-list">
-                  {collect.findings.map((finding) => (
-                    <li key={finding.id} className="collect-item">
-                      <div className="collect-item-top">
-                        <span className="collect-kind">{findingKindLabel(finding.kind)}</span>
-                        <strong className="collect-title">{finding.title}</strong>
-                      </div>
-                      {finding.snippet ? (
-                        <p className="collect-snippet">{finding.snippet}</p>
-                      ) : null}
-                      {finding.url ? (
+          {!collectBusy && !collectError && feedFindings.length > 0 ? (
+            <ul className="feed-list">
+              {feedFindings.map((finding) => (
+                <li key={finding.id} className="feed-item">
+                  <div className="feed-item-top">
+                    <span className="wire-kicker">{wireKicker(finding.kind)}</span>
+                    <div className="feed-item-actions">
+                      {canPinMore ? (
                         <button
                           type="button"
-                          className="link-url collect-url"
-                          onClick={() => onOpenLink(finding.url!)}
+                          className="ghost quiet-action"
+                          disabled={busy}
+                          onClick={() => onPinFinding(finding.id)}
                         >
-                          {finding.url}
+                          Pin
                         </button>
                       ) : null}
-                    </li>
-                  ))}
-                </ul>
-              )}
-              <p className="entity-profile-meta">
-                {collect.mode === 'heuristic' ? 'Heuristic' : 'AI'}
-                {collect.collectedAt
-                  ? ` · ${formatGeneratedAt(collect.collectedAt)}`
-                  : ''}
-              </p>
-              {collect.error ? (
-                <p className="entity-profile-warn">{collect.error}</p>
-              ) : null}
-            </div>
+                      {finding.foundAt ? (
+                        <time className="feed-time" dateTime={finding.foundAt}>
+                          {formatGeneratedAt(finding.foundAt)}
+                        </time>
+                      ) : null}
+                    </div>
+                  </div>
+                  <strong className="feed-title">{finding.title}</strong>
+                  {finding.snippet ? (
+                    <p className="feed-snippet">{finding.snippet}</p>
+                  ) : null}
+                  {finding.url ? (
+                    <PrimaryLinkPreviews
+                      links={[
+                        {
+                          id: finding.id,
+                          url: finding.url,
+                          label: finding.title
+                        }
+                      ]}
+                      onOpenLink={onOpenLink}
+                    />
+                  ) : null}
+                </li>
+              ))}
+            </ul>
           ) : null}
 
-          {!collectBusy && !collectError && !collect ? (
+          {!collectBusy && !collectError && findings.length === 0 ? (
             <div className="entity-state">
               <p className="field-hint">
                 No collect yet — run Manual collect to surface created work and coverage.
               </p>
+              <button
+                type="button"
+                className="submit-btn"
+                disabled={busy || collectBusy}
+                onClick={() => void handleManualCollect()}
+              >
+                Manual collect
+              </button>
             </div>
+          ) : null}
+
+          {!collectBusy &&
+          !collectError &&
+          findings.length > 0 &&
+          feedFindings.length === 0 ? (
+            <p className="field-hint">All findings are pinned.</p>
+          ) : null}
+
+          {collect && !collectBusy ? (
+            <p className="entity-profile-meta">
+              {collect.mode === 'heuristic' ? 'Heuristic' : 'AI'}
+              {collect.collectedAt ? ` · ${formatGeneratedAt(collect.collectedAt)}` : ''}
+            </p>
+          ) : null}
+          {collect?.error ? (
+            <p className="entity-profile-warn">{collect.error}</p>
           ) : null}
         </section>
 
-        <section className="entity-section">
-          <h3>Notable presence</h3>
-          {profile?.presence && profile.presence.length > 0 ? (
-            <ul className="entity-facts">
-              {profile.presence.map((item) => (
-                <li key={item}>{item}</li>
-              ))}
-            </ul>
-          ) : entity.links.length > 0 ? (
-            <ul className="link-list entity-page-links">
-              {entity.links.map((link) => (
-                <li key={link.id}>
-                  <div className="link-meta">
-                    <span className="link-label">{link.label || 'Link'}</span>
-                    <button
-                      type="button"
-                      className="link-url"
-                      title={link.url}
-                      onClick={() => onOpenLink(link.url)}
-                    >
-                      {link.url}
-                    </button>
-                  </div>
-                  <button
-                    type="button"
-                    className="ghost"
-                    disabled={busy}
-                    onClick={() => onRemoveLink(link.id)}
-                  >
-                    Remove
-                  </button>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="field-hint">No socials, writing, or portfolio links yet.</p>
-          )}
-        </section>
+        <details className="entity-edit">
+          <summary>Edit</summary>
+          <div className="entity-edit-body">
+            <label className="entity-type-field">
+              <span>Type</span>
+              <select
+                value={entity.type ?? ''}
+                onChange={(e) => {
+                  const v = e.target.value
+                  onType(v === '' ? null : (v as EntityType))
+                }}
+                disabled={busy}
+              >
+                <option value="">No type</option>
+                <option value="person">Person</option>
+                <option value="project">Project</option>
+                <option value="area">Area</option>
+              </select>
+            </label>
 
-        <section className="entity-section">
-          <h3>Capture digest</h3>
-          <textarea
-            className="entity-digest-input"
-            value={descDraft}
-            onChange={(e) => setDescDraft(e.target.value)}
-            onBlur={() => {
-              if (descDraft !== entity.description) onDescription(descDraft)
-            }}
-            rows={4}
-            disabled={busy}
-            placeholder="Digest from + capture — used as AI input…"
-          />
-        </section>
+            <div className="entity-edit-block">
+              <h4>Capture digest</h4>
+              <textarea
+                className="entity-digest-input"
+                value={descDraft}
+                onChange={(e) => setDescDraft(e.target.value)}
+                onBlur={() => {
+                  if (descDraft !== entity.description) onDescription(descDraft)
+                }}
+                rows={4}
+                disabled={busy}
+                placeholder="Digest from + capture — used as AI input…"
+              />
+            </div>
 
-        <section className="entity-section">
-          <h3>All links</h3>
-          {entity.links.length === 0 ? (
-            <p className="field-hint">No links yet.</p>
-          ) : (
-            <ul className="link-list entity-page-links">
-              {entity.links.map((link) => (
-                <li key={link.id}>
-                  <div className="link-meta">
-                    <span className="link-label">{link.label || 'Link'}</span>
-                    <button
-                      type="button"
-                      className="link-url"
-                      title={link.url}
-                      onClick={() => onOpenLink(link.url)}
-                    >
-                      {link.url}
-                    </button>
-                  </div>
-                  <button
-                    type="button"
-                    className="ghost"
-                    disabled={busy}
-                    onClick={() => onRemoveLink(link.id)}
-                  >
-                    Remove
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          <div className="link-add">
-            <input
-              value={linkLabel}
-              onChange={(e) => onLinkLabel(e.target.value)}
-              placeholder="Label (optional)"
-              disabled={busy}
-            />
-            <input
-              value={linkUrl}
-              onChange={(e) => onLinkUrl(e.target.value)}
-              placeholder="https://…"
-              disabled={busy}
-            />
-            <button type="button" disabled={busy || !linkUrl.trim()} onClick={onAddLink}>
-              Add link
-            </button>
+            {profile?.facts && profile.facts.length > 0 ? (
+              <div className="entity-edit-block">
+                <h4>Facts</h4>
+                <ul className="entity-facts">
+                  {profile.facts.map((fact) => (
+                    <li key={fact}>{fact}</li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+
+            {profile?.presence && profile.presence.length > 0 ? (
+              <div className="entity-edit-block">
+                <h4>Notable presence</h4>
+                <ul className="entity-facts">
+                  {profile.presence.map((item) => (
+                    <li key={item}>{item}</li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+
+            <div className="entity-edit-block">
+              <h4>Links</h4>
+              {entity.links.length === 0 ? (
+                <p className="field-hint">No links yet.</p>
+              ) : (
+                <ul className="link-list entity-page-links">
+                  {entity.links.map((link) => (
+                    <li key={link.id}>
+                      <div className="link-meta">
+                        <span className="link-label">{link.label || 'Link'}</span>
+                        <button
+                          type="button"
+                          className="link-url"
+                          title={link.url}
+                          onClick={() => onOpenLink(link.url)}
+                        >
+                          {link.url}
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        className="ghost"
+                        disabled={busy}
+                        onClick={() => onRemoveLink(link.id)}
+                      >
+                        Remove
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <div className="link-add">
+                <input
+                  value={linkLabel}
+                  onChange={(e) => onLinkLabel(e.target.value)}
+                  placeholder="Label (optional)"
+                  disabled={busy}
+                />
+                <input
+                  value={linkUrl}
+                  onChange={(e) => onLinkUrl(e.target.value)}
+                  placeholder="https://…"
+                  disabled={busy}
+                />
+                <button
+                  type="button"
+                  disabled={busy || !linkUrl.trim()}
+                  onClick={onAddLink}
+                >
+                  Add link
+                </button>
+              </div>
+            </div>
           </div>
-        </section>
-
-        <footer className="entity-dossier-footer">
-          <button type="button" className="archive-btn" disabled={busy} onClick={onArchive}>
-            {entity.archived ? 'Unarchive' : 'Archive'}
-          </button>
-        </footer>
+        </details>
       </article>
     </div>
   )

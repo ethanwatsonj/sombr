@@ -60,6 +60,7 @@ export interface CollectFinding {
   title: string
   url?: string
   snippet: string
+  foundAt: string
 }
 
 export interface EntityManualCollect {
@@ -78,6 +79,7 @@ export interface Entity {
   archived: boolean
   createdAt: string
   updatedAt: string
+  pinnedFindingIds: string[]
   aiProfile?: EntityAiProfile | null
   manualCollect?: EntityManualCollect | null
 }
@@ -343,7 +345,10 @@ function normalizeAiProfile(raw: unknown): EntityAiProfile | null {
   }
 }
 
-function normalizeCollectFinding(raw: unknown): CollectFinding | null {
+function normalizeCollectFinding(
+  raw: unknown,
+  fallbackFoundAt?: string
+): CollectFinding | null {
   if (!raw || typeof raw !== 'object') return null
   const f = raw as Partial<CollectFinding>
   const kind: CollectFindingKind =
@@ -354,13 +359,35 @@ function normalizeCollectFinding(raw: unknown): CollectFinding | null {
   if (!title) return null
   const snippet = typeof f.snippet === 'string' ? f.snippet.trim() : ''
   const url = typeof f.url === 'string' && f.url.trim() ? f.url.trim() : undefined
+  const foundAt =
+    typeof f.foundAt === 'string' && f.foundAt
+      ? f.foundAt
+      : fallbackFoundAt || new Date().toISOString()
   return {
     id: typeof f.id === 'string' && f.id ? f.id : crypto.randomUUID(),
     kind,
     title: title.slice(0, 160),
     url,
-    snippet: snippet.slice(0, 420)
+    snippet: snippet.slice(0, 420),
+    foundAt
   }
+}
+
+function clampPinnedFindingIds(
+  raw: unknown,
+  findings: CollectFinding[] | undefined
+): string[] {
+  const ids = Array.isArray(raw)
+    ? raw.filter((id): id is string => typeof id === 'string' && Boolean(id))
+    : []
+  const unique: string[] = []
+  for (const id of ids) {
+    if (unique.includes(id)) continue
+    if (findings && findings.length > 0 && !findings.some((f) => f.id === id)) continue
+    unique.push(id)
+    if (unique.length >= 3) break
+  }
+  return unique
 }
 
 function normalizeManualCollect(raw: unknown): EntityManualCollect | null {
@@ -369,12 +396,16 @@ function normalizeManualCollect(raw: unknown): EntityManualCollect | null {
   const modeRaw = typeof c.mode === 'string' ? c.mode : ''
   const mode: EntityManualCollect['mode'] =
     modeRaw === 'ai' || modeRaw === 'gemini' ? 'ai' : 'heuristic'
+  const collectedAt =
+    typeof c.collectedAt === 'string' ? c.collectedAt : new Date().toISOString()
   const findings = Array.isArray(c.findings)
-    ? c.findings.map(normalizeCollectFinding).filter((f): f is CollectFinding => Boolean(f))
+    ? c.findings
+        .map((item) => normalizeCollectFinding(item, collectedAt))
+        .filter((f): f is CollectFinding => Boolean(f))
     : []
   return {
     findings,
-    collectedAt: typeof c.collectedAt === 'string' ? c.collectedAt : new Date().toISOString(),
+    collectedAt,
     mode,
     error: typeof c.error === 'string' && c.error ? c.error : undefined
   }
@@ -395,6 +426,7 @@ function normalizeEntity(raw: Partial<Entity> & { id: string; name: string }): E
         .filter((l) => l.url)
     : []
   const now = new Date().toISOString()
+  const updatedAt = typeof raw.updatedAt === 'string' ? raw.updatedAt : now
   const aiProfile =
     raw.aiProfile === null
       ? null
@@ -407,6 +439,15 @@ function normalizeEntity(raw: Partial<Entity> & { id: string; name: string }): E
       : raw.manualCollect !== undefined
         ? normalizeManualCollect(raw.manualCollect)
         : undefined
+  // Backfill foundAt on findings that still lack it (older stores)
+  if (manualCollect?.findings.length) {
+    for (const f of manualCollect.findings) {
+      if (!f.foundAt) {
+        f.foundAt = manualCollect.collectedAt || updatedAt
+      }
+    }
+  }
+  const findings = manualCollect?.findings
   return {
     id: raw.id,
     name: String(raw.name || '').trim() || 'Untitled',
@@ -415,7 +456,8 @@ function normalizeEntity(raw: Partial<Entity> & { id: string; name: string }): E
     links,
     archived: Boolean(raw.archived),
     createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : now,
-    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : now,
+    updatedAt,
+    pinnedFindingIds: clampPinnedFindingIds(raw.pinnedFindingIds, findings),
     ...(aiProfile !== undefined ? { aiProfile } : {}),
     ...(manualCollect !== undefined ? { manualCollect } : {})
   }
@@ -1253,6 +1295,7 @@ function classifyLinkForCollect(link: EntityLink): CollectFindingKind {
 function buildHeuristicManualCollect(entity: Entity): EntityManualCollect {
   const findings: CollectFinding[] = []
   const seen = new Set<string>()
+  const now = new Date().toISOString()
 
   for (const link of entity.links) {
     const key = link.url.replace(/\/$/, '').toLowerCase()
@@ -1278,7 +1321,8 @@ function buildHeuristicManualCollect(entity: Entity): EntityManualCollect {
       kind,
       title: title.slice(0, 160),
       url: link.url,
-      snippet: snippet.slice(0, 420)
+      snippet: snippet.slice(0, 420),
+      foundAt: now
     })
   }
 
@@ -1291,7 +1335,8 @@ function buildHeuristicManualCollect(entity: Entity): EntityManualCollect {
       id: crypto.randomUUID(),
       kind: 'other',
       title: 'From capture digest',
-      snippet: line.slice(0, 420)
+      snippet: line.slice(0, 420),
+      foundAt: now
     })
   }
 
@@ -1300,7 +1345,8 @@ function buildHeuristicManualCollect(entity: Entity): EntityManualCollect {
       id: crypto.randomUUID(),
       kind: 'other',
       title: 'Nothing to collect yet',
-      snippet: `Add links or a capture digest for ${entity.name}, then run Manual collect again. Open Settings to add an AI API key for richer findings.`
+      snippet: `Add links or a capture digest for ${entity.name}, then run Manual collect again. Open Settings to add an AI API key for richer findings.`,
+      foundAt: now
     })
   }
 
@@ -1310,7 +1356,7 @@ function buildHeuristicManualCollect(entity: Entity): EntityManualCollect {
 
   return {
     findings: findings.slice(0, 12),
-    collectedAt: new Date().toISOString(),
+    collectedAt: now,
     mode: 'heuristic',
     error: undefined
   }
@@ -1382,12 +1428,14 @@ ${linksBlock || '(none)'}`
               url?: string | null
               snippet?: string
             }
+            const now = new Date().toISOString()
             return normalizeCollectFinding({
               id: crypto.randomUUID(),
               kind: row.kind,
               title: row.title,
               url: row.url || undefined,
-              snippet: row.snippet
+              snippet: row.snippet,
+              foundAt: now
             })
           })
           .filter((f): f is CollectFinding => Boolean(f))
@@ -1407,9 +1455,13 @@ ${linksBlock || '(none)'}`
       merged.push(h)
     }
 
+    const collectedAt = new Date().toISOString()
     return {
-      findings: merged.slice(0, 12),
-      collectedAt: new Date().toISOString(),
+      findings: merged.slice(0, 12).map((f) => ({
+        ...f,
+        foundAt: f.foundAt || collectedAt
+      })),
+      collectedAt,
       mode: 'ai'
     }
   } catch (err) {
@@ -1626,6 +1678,7 @@ function registerIpc(): void {
         description?: string
         links?: EntityLink[]
         archived?: boolean
+        pinnedFindingIds?: string[]
         aiProfile?: EntityAiProfile | null
         manualCollect?: EntityManualCollect | null
       }
@@ -1642,6 +1695,10 @@ function registerIpc(): void {
           payload.description !== undefined ? payload.description : prev.description,
         links: payload.links !== undefined ? payload.links : prev.links,
         archived: payload.archived !== undefined ? payload.archived : prev.archived,
+        pinnedFindingIds:
+          payload.pinnedFindingIds !== undefined
+            ? payload.pinnedFindingIds
+            : prev.pinnedFindingIds,
         aiProfile: payload.aiProfile !== undefined ? payload.aiProfile : prev.aiProfile,
         manualCollect:
           payload.manualCollect !== undefined ? payload.manualCollect : prev.manualCollect,

@@ -40,6 +40,7 @@ export interface CollectFinding {
   title: string
   url?: string
   snippet: string
+  foundAt: string
 }
 
 export interface EntityManualCollect {
@@ -58,6 +59,7 @@ export interface Entity {
   archived: boolean
   createdAt: string
   updatedAt: string
+  pinnedFindingIds: string[]
   aiProfile?: EntityAiProfile | null
   manualCollect?: EntityManualCollect | null
 }
@@ -135,7 +137,9 @@ const api = {
     description?: string
     links?: EntityLink[]
     archived?: boolean
+    pinnedFindingIds?: string[]
     aiProfile?: EntityAiProfile | null
+    manualCollect?: EntityManualCollect | null
   }): Promise<EntitiesStore> => ipcRenderer.invoke('entities:update', payload),
   entitiesCollectPresence: (payload: {
     entityId: string
