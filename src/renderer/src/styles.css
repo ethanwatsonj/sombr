@@ -72,14 +72,18 @@ select {
 }
 
 .chrome button {
-  height: 28px;
-  min-width: 28px;
-  padding: 0 8px;
+  height: 26px;
+  min-width: 26px;
+  padding: 0 7px;
   border: 1px solid var(--border);
   border-radius: 6px;
   background: #fff;
   color: var(--text);
   cursor: pointer;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
 }
 
 .chrome button:disabled {
@@ -995,7 +999,10 @@ button.ghost {
   color: var(--muted);
   cursor: pointer;
   font-size: 12px;
-  padding: 4px 6px;
+  font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  padding: 2px 4px;
 }
 
 button.ghost:hover {
@@ -1143,7 +1150,22 @@ button.ghost:hover {
 
 .quiet-action {
   color: var(--muted) !important;
-  font-weight: 450 !important;
+  font-size: 12px !important;
+  font-weight: 500 !important;
+  line-height: 1.2 !important;
+  letter-spacing: -0.01em !important;
+  padding: 2px 4px !important;
+}
+
+/* Compact platform chrome on entity masthead / section toolbars */
+.entity-masthead-nav button.ghost,
+.entity-section-head button.ghost,
+.feed-item-actions button.ghost {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  padding: 2px 4px;
 }
 
 .entity-masthead-type {
