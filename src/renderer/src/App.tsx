@@ -17,6 +17,7 @@ import {
 import { EntitiesSidebar } from '@renderer/features/entities-sidebar/EntitiesSidebar'
 import { BrowserChrome } from '@renderer/features/browser-chrome/BrowserChrome'
 import { EntityPage } from '@renderer/features/entity-page/EntityPage'
+import { DesignSystemPage } from '@renderer/features/design-system/DesignSystemPage'
 import { SettingsModal } from '@renderer/features/settings/SettingsModal'
 
 export default function App(): React.JSX.Element {
@@ -45,11 +46,13 @@ export default function App(): React.JSX.Element {
   const [aiConfigured, setAiConfigured] = useState(false)
   const [archiveOpen, setArchiveOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [designSystemOpen, setDesignSystemOpen] = useState(false)
   const renameInputRef = useRef<HTMLInputElement>(null)
   const draftNameRef = useRef<HTMLInputElement>(null)
   const profileRequestRef = useRef(0)
 
-  const entityPageOpen = Boolean(selectedEntityId) && !draftOpen
+  const entityPageOpen = Boolean(selectedEntityId) && !draftOpen && !designSystemOpen
+  const mainPaneOverlay = entityPageOpen || designSystemOpen
 
   useEffect(() => {
     void window.browserNotes.entitiesLoad().then(setEntitiesStore)
@@ -68,16 +71,26 @@ export default function App(): React.JSX.Element {
       setPresenceStatus(null)
       setArchiveOpen(true)
       setSelectedEntityId(null)
+      setDesignSystemOpen(false)
       setProfileUi({ status: 'idle' })
       void window.browserNotes.browserSetVisible(true)
     })
     const offSettings = window.browserNotes.onOpenSettings(() => {
       setSettingsOpen(true)
     })
+    const offDesignSystem = window.browserNotes.onOpenDesignSystem(() => {
+      setDraftOpen(false)
+      setReaderOpen(false)
+      setReader(null)
+      setSelectedEntityId(null)
+      setProfileUi({ status: 'idle' })
+      setDesignSystemOpen(true)
+    })
     return () => {
       offNav()
       offArchive()
       offSettings()
+      offDesignSystem()
     }
   }, [])
 
@@ -95,11 +108,11 @@ export default function App(): React.JSX.Element {
   }, [draftOpen, digesting])
 
   useEffect(() => {
-    void window.browserNotes.browserSetVisible(!entityPageOpen)
+    void window.browserNotes.browserSetVisible(!mainPaneOverlay)
     return () => {
       void window.browserNotes.browserSetVisible(true)
     }
-  }, [entityPageOpen])
+  }, [mainPaneOverlay])
 
   const visibleEntities = useMemo(
     () =>
@@ -150,7 +163,7 @@ export default function App(): React.JSX.Element {
   }
 
   useEffect(() => {
-    if (!selectedEntityId || draftOpen) {
+    if (!selectedEntityId || draftOpen || designSystemOpen) {
       setProfileUi({ status: 'idle' })
       return
     }
@@ -166,11 +179,12 @@ export default function App(): React.JSX.Element {
     }
     void loadEntityProfile(selectedEntityId, false)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedEntityId, draftOpen])
+  }, [selectedEntityId, draftOpen, designSystemOpen])
 
   async function submitUrl(e: FormEvent): Promise<void> {
     e.preventDefault()
     setSelectedEntityId(null)
+    setDesignSystemOpen(false)
     setReaderOpen(false)
     setReader(null)
     await window.browserNotes.browserSetVisible(true)
@@ -179,12 +193,13 @@ export default function App(): React.JSX.Element {
 
   function returnToBrowser(): void {
     setSelectedEntityId(null)
+    setDesignSystemOpen(false)
     setProfileUi({ status: 'idle' })
     void window.browserNotes.browserSetVisible(true)
   }
 
   async function toggleReader(): Promise<void> {
-    if (entityPageOpen) returnToBrowser()
+    if (mainPaneOverlay) returnToBrowser()
     if (readerOpen) {
       setReaderOpen(false)
       return
@@ -211,6 +226,7 @@ export default function App(): React.JSX.Element {
   async function startCaptureFromTab(): Promise<void> {
     setArchiveOpen(false)
     setSelectedEntityId(null)
+    setDesignSystemOpen(false)
     setDigestError(null)
     setPresenceStatus(null)
     setDraftOpen(true)
@@ -371,6 +387,7 @@ export default function App(): React.JSX.Element {
     setDraftOpen(false)
     setReaderOpen(false)
     setReader(null)
+    setDesignSystemOpen(false)
     setSelectedEntityId(id)
   }
 
@@ -417,6 +434,7 @@ export default function App(): React.JSX.Element {
 
       <BrowserChrome
         entityPageOpen={entityPageOpen}
+        designSystemOpen={designSystemOpen}
         entityName={selectedEntity?.name}
         busy={busy}
         profileUi={profileUi}
@@ -432,7 +450,9 @@ export default function App(): React.JSX.Element {
         }}
         onToggleReader={() => void toggleReader()}
       >
-        {entityPageOpen && selectedEntity ? (
+        {designSystemOpen ? (
+          <DesignSystemPage onBack={returnToBrowser} />
+        ) : entityPageOpen && selectedEntity ? (
           <EntityPage
             entity={selectedEntity}
             busy={busy}

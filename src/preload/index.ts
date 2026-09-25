@@ -203,6 +203,11 @@ const api = {
     ipcRenderer.on('menu:open-settings', listener)
     return () => ipcRenderer.removeListener('menu:open-settings', listener)
   },
+  onOpenDesignSystem: (cb: () => void): (() => void) => {
+    const listener = (): void => cb()
+    ipcRenderer.on('menu:open-design-system', listener)
+    return () => ipcRenderer.removeListener('menu:open-design-system', listener)
+  },
   pageReader: (): Promise<
     | {
         ok: true

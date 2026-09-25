@@ -5,6 +5,7 @@ import { Button, Input } from '@renderer/ui'
 
 export type BrowserChromeProps = {
   entityPageOpen: boolean
+  designSystemOpen: boolean
   entityName: string | undefined
   busy: boolean
   profileUi: ProfileUiState
@@ -23,6 +24,7 @@ export type BrowserChromeProps = {
 export function BrowserChrome(props: BrowserChromeProps): React.JSX.Element {
   const {
     entityPageOpen,
+    designSystemOpen,
     entityName,
     busy,
     profileUi,
@@ -38,25 +40,32 @@ export function BrowserChrome(props: BrowserChromeProps): React.JSX.Element {
     children
   } = props
 
+  const overlayOpen = entityPageOpen || designSystemOpen
+
   return (
     <section className="browser-column">
       <div className="chrome">
-        {entityPageOpen ? (
+        {overlayOpen ? (
           <>
             <Button variant="primary" onClick={onReturnToBrowser}>
               Browser
             </Button>
-            <div className="chrome-entity-label" title={entityName}>
-              {entityName || 'Entity'}
-            </div>
-            <Button
-              variant="outline"
-              className="chrome-refresh"
-              disabled={busy || profileUi.status === 'loading' || !entityName}
-              onClick={onRefreshProfile}
+            <div
+              className="chrome-entity-label"
+              title={designSystemOpen ? 'Design System' : entityName}
             >
-              Refresh
-            </Button>
+              {designSystemOpen ? 'Design System' : entityName || 'Entity'}
+            </div>
+            {entityPageOpen ? (
+              <Button
+                variant="outline"
+                className="chrome-refresh"
+                disabled={busy || profileUi.status === 'loading' || !entityName}
+                onClick={onRefreshProfile}
+              >
+                Refresh
+              </Button>
+            ) : null}
           </>
         ) : (
           <>
@@ -104,7 +113,7 @@ export function BrowserChrome(props: BrowserChromeProps): React.JSX.Element {
 
       {children}
 
-      {!entityPageOpen ? (
+      {!overlayOpen ? (
         <>
           <div className={`browser-slot${nav.isLoading ? ' loading' : ''}`} />
           {readerOpen && reader ? <ReaderPane reader={reader} /> : null}

@@ -2058,6 +2058,11 @@ app.whenReady().then(() => {
             accelerator: 'CmdOrCtrl+Shift+A',
             click: () => sendToFocusedWindow('menu:open-archive')
           },
+          {
+            label: 'Design System',
+            accelerator: 'CmdOrCtrl+Shift+D',
+            click: () => sendToFocusedWindow('menu:open-design-system')
+          },
           { type: 'separator' as const },
           ...(process.platform === 'darwin'
             ? [{ role: 'close' as const }]
