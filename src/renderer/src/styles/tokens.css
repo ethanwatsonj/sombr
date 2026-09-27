@@ -12,7 +12,7 @@
   --color-primary: #0a0a0a;
   --color-primary-fg: #fafafa;
   --color-panel: #fafafa;
-  --color-chrome: #fafafa;
+  --color-chrome: #ffffff;
   --color-hover: #f2f2f2;
   --color-selected: #ebebeb;
   --color-surface: #ffffff;
@@ -85,21 +85,27 @@
   --radius-2xl: 12px;
   --radius-pill: 999px;
 
-  /* Layout / chrome — Codex/Slack-style titlebar band */
+  /* Layout / chrome — Codex/Slack contained pane */
+  --app-chrome: #e8e8e8;
+  --pane-inset: 8px;
+  --pane-radius: 12px;
+  /* Grey band above the contained shell (traffic lights live here) */
+  --traffic-band: 38px;
   --rail-width: 52px;
   --sidebar-width: 240px;
-  --titlebar-height: 52px;
+  /* Header strip inside the contained shell (URL bar / entities title) */
+  --titlebar-height: 48px;
   --chrome-height: var(--titlebar-height);
-  --rail-bg: #111111;
-  --rail-fg: #a3a3a3;
-  --rail-fg-active: #fafafa;
-  --rail-hover: rgba(255, 255, 255, 0.08);
-  --rail-active: rgba(255, 255, 255, 0.14);
+  --rail-bg: #f3f3f3;
+  --rail-fg: #737373;
+  --rail-fg-active: #0a0a0a;
+  --rail-hover: rgba(0, 0, 0, 0.06);
+  --rail-active: rgba(0, 0, 0, 0.09);
   --control-height: 28px;
   --control-height-sm: 26px;
   --icon-button-size: 28px;
-  /* Space below traffic lights before rail icons / content */
-  --traffic-pad: var(--titlebar-height);
+  /* Space below traffic lights before shell content */
+  --traffic-pad: var(--traffic-band);
   --dossier-max: 44rem;
 
   /* Legacy aliases used by feature CSS */

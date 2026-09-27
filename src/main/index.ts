@@ -100,9 +100,15 @@ const DEFAULT_GEMINI_OPENAI_BASE =
 const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini'
 const DEFAULT_GEMINI_MODEL = 'gemini-2.0-flash'
 const ICON_RAIL_WIDTH = 52
-/** Matches renderer `--titlebar-height` — BrowserView sits below the drag chrome. */
-const TITLEBAR_HEIGHT = 52
+/** Matches renderer `--pane-inset` — gap around the contained shell. */
+const PANE_INSET = 8
+/** Matches renderer `--traffic-band` — grey strip above the shell for traffic lights. */
+const TRAFFIC_BAND = 38
+/** Matches renderer `--titlebar-height` — URL/header strip inside the shell. */
+const TITLEBAR_HEIGHT = 48
 const CHROME_HEIGHT = TITLEBAR_HEIGHT
+/** BrowserView default left: shell inset + icon rail. */
+const DEFAULT_BROWSER_LEFT = PANE_INSET + ICON_RAIL_WIDTH
 
 export interface LinkPreview {
   url: string
@@ -142,8 +148,8 @@ let browserView: BrowserView | null = null
 let currentUrl = DEFAULT_URL
 let isLoading = false
 let browserViewVisible = true
-/** Left inset for BrowserView: icon rail (+ entities sidebar when shown). */
-let browserLeftInset = ICON_RAIL_WIDTH
+/** Left inset for BrowserView: pane inset + icon rail (+ entities sidebar when shown). */
+let browserLeftInset = DEFAULT_BROWSER_LEFT
 let screenshotQueue: Promise<void> = Promise.resolve()
 let aiSettingsCache: AiSettings | null = null
 
@@ -545,12 +551,16 @@ function layoutBrowserView(): void {
   mainWindow.setBrowserView(browserView)
   const [width, height] = mainWindow.getContentSize()
   const left = Math.max(0, browserLeftInset)
-  const browserWidth = Math.max(320, width - left)
+  const top = TRAFFIC_BAND + CHROME_HEIGHT
+  const right = PANE_INSET
+  const bottom = PANE_INSET
+  const browserWidth = Math.max(320, width - left - right)
+  const browserHeight = Math.max(200, height - top - bottom)
   browserView.setBounds({
     x: left,
-    y: CHROME_HEIGHT,
+    y: top,
     width: browserWidth,
-    height: Math.max(200, height - CHROME_HEIGHT)
+    height: browserHeight
   })
   browserView.setAutoResize({ width: true, height: true })
 }
@@ -619,10 +629,10 @@ function createWindow(): void {
     minWidth: 900,
     minHeight: 600,
     title: 'Sombr',
-    backgroundColor: '#fafafa',
+    backgroundColor: '#e8e8e8',
     titleBarStyle: 'hiddenInset',
-    // Sit over the near-black icon rail; vertically centered in the 52px titlebar band.
-    trafficLightPosition: { x: 14, y: 18 },
+    // Traffic lights sit in the outer chrome band above the contained shell.
+    trafficLightPosition: { x: 14, y: 12 },
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,

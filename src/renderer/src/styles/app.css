@@ -1,17 +1,36 @@
 /* Feature / layout styles — prefer tokens + ui/ components for new work */
 
+/* Outer window chrome — gap around the floating shell (Codex/Slack) */
 .app {
+  height: 100%;
+  min-height: 0;
+  box-sizing: border-box;
+  background: var(--app-chrome);
+  padding: var(--pane-inset);
+  padding-top: var(--traffic-band);
+  -webkit-app-region: drag;
+}
+
+/* Contained card: rail + optional entities list + main pane */
+.app-shell {
   display: grid;
   grid-template-columns: var(--rail-width) var(--sidebar-width) 1fr;
   height: 100%;
   min-height: 0;
+  border-radius: var(--pane-radius);
+  overflow: hidden;
+  background: var(--color-surface);
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.06),
+    0 1px 2px rgba(0, 0, 0, 0.04);
+  -webkit-app-region: no-drag;
 }
 
-.app.mode-browser {
+.app.mode-browser .app-shell {
   grid-template-columns: var(--rail-width) 1fr;
 }
 
-/* —— Slack-style icon rail —— */
+/* —— Light icon rail (inside shell) —— */
 
 .nav-rail {
   display: flex;
@@ -21,15 +40,14 @@
   color: var(--rail-fg);
   min-height: 0;
   z-index: 3;
-  -webkit-app-region: drag;
+  border-right: 1px solid var(--border);
 }
 
-/* Empty drag zone under traffic lights — icons start below this band */
+/* Small top breathing room inside the shell (traffic lights sit in outer band) */
 .nav-rail-traffic {
-  height: var(--titlebar-height);
+  height: 10px;
   width: 100%;
   flex-shrink: 0;
-  -webkit-app-region: drag;
 }
 
 .nav-rail-items {
@@ -37,7 +55,7 @@
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  padding: 4px 0 12px;
+  padding: 2px 0 12px;
   width: 100%;
   -webkit-app-region: no-drag;
 }
@@ -71,7 +89,7 @@
 }
 
 .nav-rail-btn:focus-visible {
-  outline: 2px solid rgba(255, 255, 255, 0.45);
+  outline: 2px solid rgba(10, 10, 10, 0.35);
   outline-offset: 1px;
 }
 
@@ -81,7 +99,7 @@
   min-width: 0;
   min-height: 0;
   position: relative;
-  border-left: 1px solid var(--border);
+  background: var(--color-surface);
 }
 
 .chrome {
@@ -90,11 +108,11 @@
   align-items: center;
   gap: 6px;
   padding: 0 12px;
-  background: var(--chrome);
+  background: var(--color-surface);
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
   box-sizing: border-box;
-  /* Titlebar drag strip — interactive children opt out below */
+  /* Header drag strip inside the shell — interactive children opt out below */
   -webkit-app-region: drag;
 }
 
@@ -201,10 +219,11 @@
 .entities-column {
   display: flex;
   flex-direction: column;
-  background: var(--panel);
+  background: var(--color-clip);
   min-height: 0;
   min-width: 0;
   position: relative;
+  border-right: 1px solid var(--border);
 }
 
 .entities-header {
@@ -218,6 +237,7 @@
   flex-shrink: 0;
   box-sizing: border-box;
   border-bottom: 1px solid var(--border);
+  background: var(--color-clip);
   -webkit-app-region: drag;
 }
 
