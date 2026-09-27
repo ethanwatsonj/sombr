@@ -101,7 +101,7 @@ export function SettingsModal(props: {
                     onChange={(e) => setApiKey(e.target.value)}
                     autoComplete="off"
                     spellCheck={false}
-                    placeholder="sk-… or provider key"
+                    placeholder="sk-…, AQ.…, or AIza…"
                     disabled={saving}
                     className="h-8"
                   />
@@ -126,6 +126,10 @@ export function SettingsModal(props: {
                   disabled={saving}
                   className="h-8"
                 />
+                <span className="field-hint">
+                  Google AI Studio keys are auto-routed to Gemini. Leave Base URL blank or set a
+                  custom OpenAI-compatible URL.
+                </span>
               </label>
 
               <label className="field">
@@ -135,7 +139,7 @@ export function SettingsModal(props: {
                   value={model}
                   onChange={(e) => setModel(e.target.value)}
                   spellCheck={false}
-                  placeholder="gpt-4o-mini"
+                  placeholder="gpt-4o-mini or gemini-2.0-flash"
                   disabled={saving}
                   className="h-8"
                 />

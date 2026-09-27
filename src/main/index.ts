@@ -97,6 +97,8 @@ const DEFAULT_URL = 'https://example.com/'
 const DEFAULT_OPENAI_BASE = 'https://api.openai.com/v1'
 const DEFAULT_GEMINI_OPENAI_BASE =
   'https://generativelanguage.googleapis.com/v1beta/openai'
+const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini'
+const DEFAULT_GEMINI_MODEL = 'gemini-2.0-flash'
 const ENTITIES_WIDTH = 240
 const CHROME_HEIGHT = 52
 
@@ -227,21 +229,65 @@ async function saveAiSettings(next: AiSettings): Promise<AiSettings> {
   return cleaned
 }
 
+/** Google AI Studio / Gemini API keys (not OpenAI sk-…). */
+function looksLikeGoogleAiKey(apiKey: string): boolean {
+  const key = apiKey.trim()
+  return key.startsWith('AQ.') || key.startsWith('AIza')
+}
+
+function normalizeAiBaseUrl(baseUrl: string): string {
+  return baseUrl.trim().replace(/\/+$/, '')
+}
+
+function chatCompletionsUrl(baseUrl: string): string {
+  return `${normalizeAiBaseUrl(baseUrl)}/chat/completions`
+}
+
+function defaultsForApiKey(apiKey: string): { baseUrl: string; model: string } {
+  if (looksLikeGoogleAiKey(apiKey)) {
+    return { baseUrl: DEFAULT_GEMINI_OPENAI_BASE, model: DEFAULT_GEMINI_MODEL }
+  }
+  return { baseUrl: DEFAULT_OPENAI_BASE, model: DEFAULT_OPENAI_MODEL }
+}
+
+function formatAiHttpError(status: number, errText: string, config: AiConfig): string {
+  const snippet = errText.slice(0, 200)
+  const onOpenAiHost = /api\.openai\.com/i.test(config.baseUrl)
+  if (status === 401 && looksLikeGoogleAiKey(config.apiKey) && onOpenAiHost) {
+    return (
+      `AI error 401: this API key looks like Google AI Studio / Gemini, but the request went to OpenAI. ` +
+      `Leave Base URL blank (auto-routes to Gemini) or set it to ${DEFAULT_GEMINI_OPENAI_BASE}, ` +
+      `and use a Gemini model id such as ${DEFAULT_GEMINI_MODEL}. Provider response: ${snippet}`
+    )
+  }
+  if (status === 401) {
+    return (
+      `AI error 401: check API key, provider, and Base URL (active: ${config.baseUrl}). ` +
+      `Google AI Studio keys need the Gemini OpenAI-compat endpoint, not api.openai.com. ${snippet}`
+    )
+  }
+  return `AI error ${status}: ${snippet}`
+}
+
 async function resolveAiConfig(): Promise<AiConfig | null> {
   const settings = await loadAiSettings()
   if (settings.apiKey) {
+    const defaults = defaultsForApiKey(settings.apiKey)
     return {
       apiKey: settings.apiKey,
-      baseUrl: (settings.baseUrl || DEFAULT_OPENAI_BASE).replace(/\/$/, ''),
-      model: settings.model || 'gpt-4o-mini',
+      // Explicit Base URL always wins; blank → infer from key shape (Google → Gemini).
+      baseUrl: normalizeAiBaseUrl(settings.baseUrl || defaults.baseUrl),
+      model: settings.model || defaults.model,
       source: 'settings'
     }
   }
   if (process.env.OPENAI_API_KEY?.trim()) {
+    const apiKey = process.env.OPENAI_API_KEY.trim()
+    const defaults = defaultsForApiKey(apiKey)
     return {
-      apiKey: process.env.OPENAI_API_KEY.trim(),
-      baseUrl: (process.env.OPENAI_BASE_URL || DEFAULT_OPENAI_BASE).replace(/\/$/, ''),
-      model: process.env.OPENAI_MODEL || 'gpt-4o-mini',
+      apiKey,
+      baseUrl: normalizeAiBaseUrl(process.env.OPENAI_BASE_URL || defaults.baseUrl),
+      model: process.env.OPENAI_MODEL || defaults.model,
       source: 'env'
     }
   }
@@ -249,8 +295,8 @@ async function resolveAiConfig(): Promise<AiConfig | null> {
   if (gemini) {
     return {
       apiKey: gemini,
-      baseUrl: DEFAULT_GEMINI_OPENAI_BASE,
-      model: process.env.GEMINI_MODEL || 'gemini-2.0-flash',
+      baseUrl: normalizeAiBaseUrl(DEFAULT_GEMINI_OPENAI_BASE),
+      model: process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL,
       source: 'env'
     }
   }
@@ -271,7 +317,7 @@ async function callAiChat(
     return { error: 'No AI API key configured. Open Settings to add one.', config: null }
   }
   try {
-    const res = await fetch(`${config.baseUrl}/chat/completions`, {
+    const res = await fetch(chatCompletionsUrl(config.baseUrl), {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${config.apiKey}`,
@@ -286,7 +332,7 @@ async function callAiChat(
     if (!res.ok) {
       const errText = await res.text()
       return {
-        error: `AI error ${res.status}: ${errText.slice(0, 200)}`,
+        error: formatAiHttpError(res.status, errText, config),
         config
       }
     }
