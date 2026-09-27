@@ -4,7 +4,6 @@ import type {
   Entity,
   EntityAiProfile,
   EntityLink,
-  EntityType,
   LinkPreview
 } from '../../../../preload/index'
 import {
@@ -23,19 +22,9 @@ export function EntityPage(props: {
   busy: boolean
   profileUi: ProfileUiState
   aiConfigured: boolean
-  linkUrl: string
-  linkLabel: string
-  onLinkUrl: (v: string) => void
-  onLinkLabel: (v: string) => void
   onRename: (name: string) => void
-  onType: (type: EntityType | null) => void
-  onDescription: (description: string) => void
-  onAddLink: () => void
-  onRemoveLink: (id: string) => void
   onOpenLink: (url: string) => void
-  onArchive: () => void
-  onRefresh: () => void
-  onManualCollect: () => Promise<void>
+  onCheckForUpdates: () => Promise<void>
   onPinFinding: (findingId: string) => void
   onUnpinFinding: (findingId: string) => void
 }): React.JSX.Element {
@@ -44,32 +33,20 @@ export function EntityPage(props: {
     busy,
     profileUi,
     aiConfigured,
-    linkUrl,
-    linkLabel,
-    onLinkUrl,
-    onLinkLabel,
     onRename,
-    onType,
-    onDescription,
-    onAddLink,
-    onRemoveLink,
     onOpenLink,
-    onArchive,
-    onRefresh,
-    onManualCollect,
+    onCheckForUpdates,
     onPinFinding,
     onUnpinFinding
   } = props
   const [nameDraft, setNameDraft] = useState(entity.name)
-  const [descDraft, setDescDraft] = useState(entity.description)
-  const [collectBusy, setCollectBusy] = useState(false)
-  const [collectError, setCollectError] = useState<string | null>(null)
+  const [updateBusy, setUpdateBusy] = useState(false)
+  const [updateError, setUpdateError] = useState<string | null>(null)
 
   useEffect(() => {
     setNameDraft(entity.name)
-    setDescDraft(entity.description)
-    setCollectError(null)
-  }, [entity.id, entity.name, entity.description])
+    setUpdateError(null)
+  }, [entity.id, entity.name])
 
   const profile: EntityAiProfile | null | undefined =
     profileUi.status === 'ready'
@@ -96,15 +73,15 @@ export function EntityPage(props: {
   const deck = deckFromEntity(entity, profile)
   const canPinMore = pinnedFindings.length < 3
 
-  async function handleManualCollect(): Promise<void> {
-    setCollectBusy(true)
-    setCollectError(null)
+  async function handleCheckForUpdates(): Promise<void> {
+    setUpdateBusy(true)
+    setUpdateError(null)
     try {
-      await onManualCollect()
+      await onCheckForUpdates()
     } catch (err) {
-      setCollectError(err instanceof Error ? err.message : String(err))
+      setUpdateError(err instanceof Error ? err.message : String(err))
     } finally {
-      setCollectBusy(false)
+      setUpdateBusy(false)
     }
   }
 
@@ -112,30 +89,6 @@ export function EntityPage(props: {
     <div className="entity-page">
       <article className="entity-dossier entity-newspaper">
         <header className="entity-masthead">
-          <div className="entity-masthead-nav">
-            <div className="entity-masthead-actions">
-              <button
-                type="button"
-                className="ghost quiet-action"
-                disabled={busy || collectBusy}
-                onClick={() => void handleManualCollect()}
-              >
-                {collectBusy ? 'Collecting…' : 'Manual collect'}
-              </button>
-              <button
-                type="button"
-                className="ghost quiet-action"
-                disabled={busy || loading}
-                onClick={onRefresh}
-              >
-                {loading ? 'Refreshing…' : 'Refresh'}
-              </button>
-              <button type="button" className="ghost" disabled={busy} onClick={onArchive}>
-                {entity.archived ? 'Unarchive' : 'Archive'}
-              </button>
-            </div>
-          </div>
-
           <p className="entity-masthead-type">{typeLabel(entity.type)}</p>
           <input
             className="entity-dossier-title"
@@ -159,7 +112,11 @@ export function EntityPage(props: {
           {profileUi.status === 'error' && !deck ? (
             <div className="entity-state entity-state-error" role="alert">
               <p>{profileUi.message}</p>
-              <button type="button" className="submit-btn" onClick={onRefresh}>
+              <button
+                type="button"
+                className="submit-btn"
+                onClick={() => void handleCheckForUpdates()}
+              >
                 Try again
               </button>
             </div>
@@ -169,7 +126,7 @@ export function EntityPage(props: {
 
           {!deck && !loading && profileUi.status !== 'error' ? (
             <p className="entity-deck entity-deck-empty">
-              No deck yet — refresh the profile or add a capture digest.
+              No deck yet — check for updates or add a capture digest.
             </p>
           ) : null}
 
@@ -255,36 +212,28 @@ export function EntityPage(props: {
         <section className="entity-section entity-feed">
           <div className="entity-section-head">
             <h3>Feed</h3>
-            <button
-              type="button"
-              className="ghost quiet-action"
-              disabled={busy || collectBusy}
-              onClick={() => void handleManualCollect()}
-            >
-              {collectBusy ? 'Collecting…' : collect ? 'Collect again' : 'Manual collect'}
-            </button>
           </div>
 
-          {collectBusy ? (
+          {updateBusy ? (
             <div className="entity-state entity-state-loading" aria-live="polite">
-              Collecting findings…
+              Checking for updates…
             </div>
           ) : null}
 
-          {collectError ? (
+          {updateError ? (
             <div className="entity-state entity-state-error" role="alert">
-              <p>{collectError}</p>
+              <p>{updateError}</p>
               <button
                 type="button"
                 className="submit-btn"
-                onClick={() => void handleManualCollect()}
+                onClick={() => void handleCheckForUpdates()}
               >
                 Try again
               </button>
             </div>
           ) : null}
 
-          {!collectBusy && !collectError && feedFindings.length > 0 ? (
+          {!updateBusy && !updateError && feedFindings.length > 0 ? (
             <ul className="feed-list">
               {feedFindings.map((finding) => (
                 <li key={finding.id} className="feed-item">
@@ -329,152 +278,29 @@ export function EntityPage(props: {
             </ul>
           ) : null}
 
-          {!collectBusy && !collectError && findings.length === 0 ? (
+          {!updateBusy && !updateError && findings.length === 0 ? (
             <div className="entity-state">
               <p className="field-hint">
-                No collect yet — run Manual collect to surface created work and coverage.
+                No updates yet — use Check for updates in the bar above to surface created
+                work and coverage.
               </p>
-              <button
-                type="button"
-                className="submit-btn"
-                disabled={busy || collectBusy}
-                onClick={() => void handleManualCollect()}
-              >
-                Manual collect
-              </button>
             </div>
           ) : null}
 
-          {!collectBusy &&
-          !collectError &&
+          {!updateBusy &&
+          !updateError &&
           findings.length > 0 &&
           feedFindings.length === 0 ? (
             <p className="field-hint">All findings are pinned.</p>
           ) : null}
 
-          {collect && !collectBusy ? (
+          {collect && !updateBusy ? (
             <p className="entity-profile-meta">
               {collect.mode === 'heuristic' ? 'Heuristic' : 'AI'}
               {collect.collectedAt ? ` · ${formatGeneratedAt(collect.collectedAt)}` : ''}
             </p>
           ) : null}
-          {collect?.error ? (
-            <p className="entity-profile-warn">{collect.error}</p>
-          ) : null}
         </section>
-
-        <details className="entity-edit">
-          <summary>Edit</summary>
-          <div className="entity-edit-body">
-            <label className="entity-type-field">
-              <span>Type</span>
-              <select
-                value={entity.type ?? ''}
-                onChange={(e) => {
-                  const v = e.target.value
-                  onType(v === '' ? null : (v as EntityType))
-                }}
-                disabled={busy}
-              >
-                <option value="">No type</option>
-                <option value="person">Person</option>
-                <option value="project">Project</option>
-                <option value="area">Area</option>
-              </select>
-            </label>
-
-            <div className="entity-edit-block">
-              <h4>Capture digest</h4>
-              <textarea
-                className="entity-digest-input"
-                value={descDraft}
-                onChange={(e) => setDescDraft(e.target.value)}
-                onBlur={() => {
-                  if (descDraft !== entity.description) onDescription(descDraft)
-                }}
-                rows={4}
-                disabled={busy}
-                placeholder="Digest from + capture — used as AI input…"
-              />
-            </div>
-
-            {profile?.facts && profile.facts.length > 0 ? (
-              <div className="entity-edit-block">
-                <h4>Facts</h4>
-                <ul className="entity-facts">
-                  {profile.facts.map((fact) => (
-                    <li key={fact}>{fact}</li>
-                  ))}
-                </ul>
-              </div>
-            ) : null}
-
-            {profile?.presence && profile.presence.length > 0 ? (
-              <div className="entity-edit-block">
-                <h4>Notable presence</h4>
-                <ul className="entity-facts">
-                  {profile.presence.map((item) => (
-                    <li key={item}>{item}</li>
-                  ))}
-                </ul>
-              </div>
-            ) : null}
-
-            <div className="entity-edit-block">
-              <h4>Links</h4>
-              {entity.links.length === 0 ? (
-                <p className="field-hint">No links yet.</p>
-              ) : (
-                <ul className="link-list entity-page-links">
-                  {entity.links.map((link) => (
-                    <li key={link.id}>
-                      <div className="link-meta">
-                        <span className="link-label">{link.label || 'Link'}</span>
-                        <button
-                          type="button"
-                          className="link-url"
-                          title={link.url}
-                          onClick={() => onOpenLink(link.url)}
-                        >
-                          {link.url}
-                        </button>
-                      </div>
-                      <button
-                        type="button"
-                        className="ghost"
-                        disabled={busy}
-                        onClick={() => onRemoveLink(link.id)}
-                      >
-                        Remove
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              <div className="link-add">
-                <input
-                  value={linkLabel}
-                  onChange={(e) => onLinkLabel(e.target.value)}
-                  placeholder="Label (optional)"
-                  disabled={busy}
-                />
-                <input
-                  value={linkUrl}
-                  onChange={(e) => onLinkUrl(e.target.value)}
-                  placeholder="https://…"
-                  disabled={busy}
-                />
-                <button
-                  type="button"
-                  disabled={busy || !linkUrl.trim()}
-                  onClick={onAddLink}
-                >
-                  Add link
-                </button>
-              </div>
-            </div>
-          </div>
-        </details>
       </article>
     </div>
   )

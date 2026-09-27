@@ -1,9 +1,21 @@
-import type { Entity } from '../../../../preload/index'
+import { useEffect, useRef, useState, type RefObject } from 'react'
+import type {
+  Entity,
+  EntityAiProfile,
+  EntityType
+} from '../../../../preload/index'
 import type { EntityDraft } from '@renderer/lib/entity-helpers'
 import { typeLabel } from '@renderer/lib/entity-helpers'
-import { Button, IconButton } from '@renderer/ui'
+import { Button } from '@renderer/ui'
 import { CaptureDraft } from '@renderer/features/capture-draft/CaptureDraft'
-import type { RefObject } from 'react'
+import { EntityEditPanel } from './EntityEditPanel'
+
+type EntityContextMenu = {
+  entityId: string
+  archived: boolean
+  x: number
+  y: number
+}
 
 export type EntitiesSidebarProps = {
   archiveOpen: boolean
@@ -16,12 +28,15 @@ export type EntitiesSidebarProps = {
   presenceStatus: string | null
   visibleEntities: Entity[]
   selectedEntityId: string | null
+  editingEntity: Entity | null
+  editingProfile: EntityAiProfile | null | undefined
+  linkUrl: string
+  linkLabel: string
   renamingId: string | null
   renameDraft: string
   renameInputRef: RefObject<HTMLInputElement | null>
   draftNameRef: RefObject<HTMLInputElement | null>
   onCloseArchive: () => void
-  onStartCapture: () => void
   onSelectEntity: (id: string) => void
   onBeginRename: (entity: Entity) => void
   onRenameDraft: (value: string) => void
@@ -30,6 +45,18 @@ export type EntitiesSidebarProps = {
   onEntityDraftChange: (patch: Partial<EntityDraft>) => void
   onCancelDraft: () => void
   onConfirmDraft: () => void
+  onArchiveEntity: (id: string) => void
+  onDeleteEntity: (id: string) => void
+  onCheckForUpdates: (id: string) => void
+  onEditEntity: (id: string) => void
+  onCloseEdit: () => void
+  onLinkUrl: (v: string) => void
+  onLinkLabel: (v: string) => void
+  onType: (type: EntityType | null) => void
+  onDescription: (description: string) => void
+  onAddLink: () => void
+  onRemoveLink: (id: string) => void
+  onOpenLink: (url: string) => void
 }
 
 export function EntitiesSidebar(props: EntitiesSidebarProps): React.JSX.Element {
@@ -44,12 +71,15 @@ export function EntitiesSidebar(props: EntitiesSidebarProps): React.JSX.Element 
     presenceStatus,
     visibleEntities,
     selectedEntityId,
+    editingEntity,
+    editingProfile,
+    linkUrl,
+    linkLabel,
     renamingId,
     renameDraft,
     renameInputRef,
     draftNameRef,
     onCloseArchive,
-    onStartCapture,
     onSelectEntity,
     onBeginRename,
     onRenameDraft,
@@ -57,57 +87,83 @@ export function EntitiesSidebar(props: EntitiesSidebarProps): React.JSX.Element 
     onCancelRename,
     onEntityDraftChange,
     onCancelDraft,
-    onConfirmDraft
+    onConfirmDraft,
+    onArchiveEntity,
+    onDeleteEntity,
+    onCheckForUpdates,
+    onEditEntity,
+    onCloseEdit,
+    onLinkUrl,
+    onLinkLabel,
+    onType,
+    onDescription,
+    onAddLink,
+    onRemoveLink,
+    onOpenLink
   } = props
+
+  const [contextMenu, setContextMenu] = useState<EntityContextMenu | null>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!contextMenu || !menuRef.current) return
+    const el = menuRef.current
+    const rect = el.getBoundingClientRect()
+    const pad = 8
+    let x = contextMenu.x
+    let y = contextMenu.y
+    if (x + rect.width > window.innerWidth - pad) {
+      x = Math.max(pad, window.innerWidth - rect.width - pad)
+    }
+    if (y + rect.height > window.innerHeight - pad) {
+      y = Math.max(pad, window.innerHeight - rect.height - pad)
+    }
+    if (x !== contextMenu.x || y !== contextMenu.y) {
+      el.style.left = `${x}px`
+      el.style.top = `${y}px`
+    }
+  }, [contextMenu])
+
+  useEffect(() => {
+    if (!contextMenu) return
+
+    function close(): void {
+      setContextMenu(null)
+    }
+
+    function onPointerDown(e: PointerEvent): void {
+      if (menuRef.current?.contains(e.target as Node)) return
+      close()
+    }
+
+    function onKeyDown(e: KeyboardEvent): void {
+      if (e.key === 'Escape') close()
+    }
+
+    window.addEventListener('pointerdown', onPointerDown)
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('resize', close)
+    window.addEventListener('scroll', close, true)
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('resize', close)
+      window.removeEventListener('scroll', close, true)
+    }
+  }, [contextMenu])
 
   return (
     <aside className="entities-column">
-      <header className="entities-header">
-        {archiveOpen ? (
-          <>
-            <h2>Archive</h2>
-            <Button variant="ghost" className="header-done" onClick={onCloseArchive}>
-              Done
-            </Button>
-          </>
-        ) : (
-          <>
-            <h2>Entities</h2>
-            <IconButton
-              disabled={busy || digesting}
-              aria-label="Capture current tab as entity"
-              title="Capture current tab"
-              onClick={onStartCapture}
-            >
-              <svg
-                className="icon-asterisk"
-                width="14"
-                height="14"
-                viewBox="0 0 14 14"
-                aria-hidden="true"
-              >
-                <g
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.35"
-                  strokeLinecap="round"
-                >
-                  <path d="M7.15 1.35 L6.9 4.85" />
-                  <path d="M7.05 9.05 L6.8 12.55" />
-                  <path d="M1.45 6.9 L4.95 7.2" />
-                  <path d="M9.0 6.8 L12.5 7.15" />
-                  <path d="M3.05 2.95 L5.35 5.45" />
-                  <path d="M8.7 8.5 L11.15 11.2" />
-                  <path d="M11.0 3.15 L8.45 5.35" />
-                  <path d="M5.55 8.55 L2.9 10.95" />
-                </g>
-              </svg>
-            </IconButton>
-          </>
-        )}
-      </header>
+      {archiveOpen ? (
+        <header className="entities-header">
+          <h2>Archive</h2>
+          <Button variant="ghost" className="header-done" onClick={onCloseArchive}>
+            Done
+          </Button>
+        </header>
+      ) : null}
 
-      {archiveOpen && !draftOpen ? (
+      {archiveOpen && !draftOpen && !editingEntity ? (
         <p className="archive-banner" aria-live="polite">
           {archivedCount === 0
             ? 'No archived entities.'
@@ -128,7 +184,25 @@ export function EntitiesSidebar(props: EntitiesSidebarProps): React.JSX.Element 
         />
       ) : null}
 
-      {presenceStatus && !draftOpen ? (
+      {!draftOpen && editingEntity ? (
+        <EntityEditPanel
+          entity={editingEntity}
+          profile={editingProfile}
+          busy={busy}
+          linkUrl={linkUrl}
+          linkLabel={linkLabel}
+          onLinkUrl={onLinkUrl}
+          onLinkLabel={onLinkLabel}
+          onType={onType}
+          onDescription={onDescription}
+          onAddLink={onAddLink}
+          onRemoveLink={onRemoveLink}
+          onOpenLink={onOpenLink}
+          onDone={onCloseEdit}
+        />
+      ) : null}
+
+      {presenceStatus && !draftOpen && !editingEntity ? (
         <p className="presence-status" aria-live="polite">
           {presenceStatus}
         </p>
@@ -138,8 +212,8 @@ export function EntitiesSidebar(props: EntitiesSidebarProps): React.JSX.Element 
         {visibleEntities.length === 0 && !draftOpen ? (
           <div className="empty">
             {archiveOpen
-              ? 'Archive is empty. Archive an entity from its dossier page.'
-              : 'Open a page, then press + to capture it as an entity.'}
+              ? 'Archive is empty. Right-click an entity to archive it.'
+              : 'Select an entity, or capture a tab from browser mode.'}
           </div>
         ) : (
           visibleEntities.map((entity) => {
@@ -152,6 +226,15 @@ export function EntitiesSidebar(props: EntitiesSidebarProps): React.JSX.Element 
                   if (!isRenaming) onSelectEntity(entity.id)
                 }}
                 onDoubleClick={() => onBeginRename(entity)}
+                onContextMenu={(e) => {
+                  e.preventDefault()
+                  setContextMenu({
+                    entityId: entity.id,
+                    archived: entity.archived,
+                    x: e.clientX,
+                    y: e.clientY
+                  })
+                }}
               >
                 {isRenaming ? (
                   <input
@@ -184,6 +267,62 @@ export function EntitiesSidebar(props: EntitiesSidebarProps): React.JSX.Element 
           })
         )}
       </div>
+
+      {contextMenu ? (
+        <div
+          ref={menuRef}
+          className="entity-context-menu"
+          style={{ left: contextMenu.x, top: contextMenu.y }}
+          role="menu"
+        >
+          <button
+            type="button"
+            role="menuitem"
+            disabled={busy}
+            onClick={() => {
+              onEditEntity(contextMenu.entityId)
+              setContextMenu(null)
+            }}
+          >
+            Edit
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={busy}
+            onClick={() => {
+              onCheckForUpdates(contextMenu.entityId)
+              setContextMenu(null)
+            }}
+          >
+            Check for updates
+          </button>
+          <div className="entity-context-menu-sep" role="separator" />
+          <button
+            type="button"
+            role="menuitem"
+            disabled={busy}
+            onClick={() => {
+              onArchiveEntity(contextMenu.entityId)
+              setContextMenu(null)
+            }}
+          >
+            {contextMenu.archived ? 'Unarchive' : 'Archive'}
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="danger"
+            disabled={busy}
+            onClick={() => {
+              onDeleteEntity(contextMenu.entityId)
+              setContextMenu(null)
+            }}
+          >
+            Delete
+          </button>
+        </div>
+      ) : null}
     </aside>
   )
 }

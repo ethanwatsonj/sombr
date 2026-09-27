@@ -4,6 +4,8 @@ import {
   BrowserView,
   ipcMain,
   Menu,
+  nativeImage,
+  protocol,
   safeStorage,
   shell
 } from 'electron'
@@ -13,12 +15,45 @@ import { readFile, writeFile, mkdir } from 'fs/promises'
 import { existsSync } from 'fs'
 import { Readability } from '@mozilla/readability'
 import { parseHTML } from 'linkedom'
+import homeHtml from './home/index.html?raw'
 
 // Product name for macOS menu bar / dock (must run before ready in most cases).
 app.setName('Sombr')
 if (process.platform === 'darwin') {
   process.title = 'Sombr'
 }
+
+function resolveAppIconPath(): string | null {
+  const candidates = [
+    join(__dirname, '../../resources/icon.png'),
+    join(process.resourcesPath, 'icon.png'),
+    join(app.getAppPath(), 'resources/icon.png')
+  ]
+  return candidates.find((p) => existsSync(p)) ?? null
+}
+
+function applyAppIcon(): void {
+  const iconPath = resolveAppIconPath()
+  if (!iconPath) return
+  const image = nativeImage.createFromPath(iconPath)
+  if (image.isEmpty()) return
+  if (process.platform === 'darwin' && app.dock) {
+    app.dock.setIcon(image)
+  }
+}
+
+// Custom scheme must be registered before app is ready.
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'sombr',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      stream: true
+    }
+  }
+])
 
 export type NoteKind = 'user' | 'clip' | 'agent'
 
@@ -93,22 +128,20 @@ const ENTITIES_FILE = 'entities.json'
 const AI_SETTINGS_FILE = 'ai-settings.json'
 const PREVIEW_DIR = 'link-previews'
 const PREVIEW_TTL_MS = 1000 * 60 * 60 * 24 * 7
-const DEFAULT_URL = 'https://example.com/'
+const DEFAULT_URL = 'sombr://home'
 const DEFAULT_OPENAI_BASE = 'https://api.openai.com/v1'
 const DEFAULT_GEMINI_OPENAI_BASE =
   'https://generativelanguage.googleapis.com/v1beta/openai'
 const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini'
-const DEFAULT_GEMINI_MODEL = 'gemini-2.0-flash'
+const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash'
 const ICON_RAIL_WIDTH = 52
+const SIDEBAR_WIDTH = 240
 /** Matches renderer `--pane-inset` — gap around the contained shell. */
 const PANE_INSET = 8
-/** Matches renderer `--traffic-band` — grey strip above the shell for traffic lights. */
-const TRAFFIC_BAND = 38
-/** Matches renderer `--titlebar-height` — URL/header strip inside the shell. */
-const TITLEBAR_HEIGHT = 48
-const CHROME_HEIGHT = TITLEBAR_HEIGHT
-/** BrowserView default left: shell inset + icon rail. */
-const DEFAULT_BROWSER_LEFT = PANE_INSET + ICON_RAIL_WIDTH
+/** Matches renderer `--traffic-band` — grey strip above the shell (traffic lights + URL). */
+const TRAFFIC_BAND = 44
+/** BrowserView default left: icon rail + tabs/entities sidebar. */
+const DEFAULT_BROWSER_LEFT = ICON_RAIL_WIDTH + SIDEBAR_WIDTH
 
 export interface LinkPreview {
   url: string
@@ -148,7 +181,7 @@ let browserView: BrowserView | null = null
 let currentUrl = DEFAULT_URL
 let isLoading = false
 let browserViewVisible = true
-/** Left inset for BrowserView: pane inset + icon rail (+ entities sidebar when shown). */
+/** Left inset for BrowserView: icon rail (+ entities sidebar when shown). */
 let browserLeftInset = DEFAULT_BROWSER_LEFT
 let screenshotQueue: Promise<void> = Promise.resolve()
 let aiSettingsCache: AiSettings | null = null
@@ -260,6 +293,24 @@ function defaultsForApiKey(apiKey: string): { baseUrl: string; model: string } {
   return { baseUrl: DEFAULT_OPENAI_BASE, model: DEFAULT_OPENAI_MODEL }
 }
 
+/** Retired Gemini ids → current default (Google 404s the old flash models). */
+function resolveGeminiModel(model: string): string {
+  const id = model.trim()
+  if (!id) return DEFAULT_GEMINI_MODEL
+  if (/^models\//i.test(id)) {
+    return resolveGeminiModel(id.replace(/^models\//i, ''))
+  }
+  if (
+    id === 'gemini-2.0-flash' ||
+    id === 'gemini-2.0-flash-001' ||
+    id === 'gemini-1.5-flash' ||
+    id === 'gemini-1.5-flash-latest'
+  ) {
+    return DEFAULT_GEMINI_MODEL
+  }
+  return id
+}
+
 function formatAiHttpError(status: number, errText: string, config: AiConfig): string {
   const snippet = errText.slice(0, 200)
   const onOpenAiHost = /api\.openai\.com/i.test(config.baseUrl)
@@ -283,21 +334,25 @@ async function resolveAiConfig(): Promise<AiConfig | null> {
   const settings = await loadAiSettings()
   if (settings.apiKey) {
     const defaults = defaultsForApiKey(settings.apiKey)
+    const google = looksLikeGoogleAiKey(settings.apiKey)
+    const rawModel = settings.model || defaults.model
     return {
       apiKey: settings.apiKey,
       // Explicit Base URL always wins; blank → infer from key shape (Google → Gemini).
       baseUrl: normalizeAiBaseUrl(settings.baseUrl || defaults.baseUrl),
-      model: settings.model || defaults.model,
+      model: google ? resolveGeminiModel(rawModel) : rawModel,
       source: 'settings'
     }
   }
   if (process.env.OPENAI_API_KEY?.trim()) {
     const apiKey = process.env.OPENAI_API_KEY.trim()
     const defaults = defaultsForApiKey(apiKey)
+    const google = looksLikeGoogleAiKey(apiKey)
+    const rawModel = process.env.OPENAI_MODEL || defaults.model
     return {
       apiKey,
       baseUrl: normalizeAiBaseUrl(process.env.OPENAI_BASE_URL || defaults.baseUrl),
-      model: process.env.OPENAI_MODEL || defaults.model,
+      model: google ? resolveGeminiModel(rawModel) : rawModel,
       source: 'env'
     }
   }
@@ -306,7 +361,7 @@ async function resolveAiConfig(): Promise<AiConfig | null> {
     return {
       apiKey: gemini,
       baseUrl: normalizeAiBaseUrl(DEFAULT_GEMINI_OPENAI_BASE),
-      model: process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL,
+      model: resolveGeminiModel(process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL),
       source: 'env'
     }
   }
@@ -551,7 +606,8 @@ function layoutBrowserView(): void {
   mainWindow.setBrowserView(browserView)
   const [width, height] = mainWindow.getContentSize()
   const left = Math.max(0, browserLeftInset)
-  const top = TRAFFIC_BAND + CHROME_HEIGHT
+  // URL chrome lives in the traffic band; BrowserView fills the shell main pane.
+  const top = TRAFFIC_BAND
   const right = PANE_INSET
   const bottom = PANE_INSET
   const browserWidth = Math.max(320, width - left - right)
@@ -623,6 +679,7 @@ function attachBrowserView(win: BrowserWindow): void {
 }
 
 function createWindow(): void {
+  const iconPath = resolveAppIconPath()
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 800,
@@ -631,8 +688,9 @@ function createWindow(): void {
     title: 'Sombr',
     backgroundColor: '#e8e8e8',
     titleBarStyle: 'hiddenInset',
-    // Traffic lights sit in the outer chrome band above the contained shell.
-    trafficLightPosition: { x: 14, y: 12 },
+    // Traffic lights sit in the outer chrome band beside the URL strip.
+    trafficLightPosition: { x: 14, y: 16 },
+    ...(iconPath ? { icon: iconPath } : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -1410,7 +1468,7 @@ function buildHeuristicManualCollect(entity: Entity): EntityManualCollect {
       id: crypto.randomUUID(),
       kind: 'other',
       title: 'Nothing to collect yet',
-      snippet: `Add links or a capture digest for ${entity.name}, then run Manual collect again. Open Settings to add an AI API key for richer findings.`,
+      snippet: `Add links or a capture digest for ${entity.name}, then check for updates again. Open Settings to add an AI API key for richer findings.`,
       foundAt: now
     })
   }
@@ -1431,10 +1489,8 @@ async function runManualCollect(entity: Entity): Promise<EntityManualCollect> {
   const heuristic = buildHeuristicManualCollect(entity)
   const configured = await aiConfigured()
   if (!configured) {
-    return {
-      ...heuristic,
-      error: 'No AI API key — heuristic collect from known links and digest only. Open Settings to add a key.'
-    }
+    // Quiet fallback — Settings hint lives on the dossier masthead.
+    return heuristic
   }
 
   const linksBlock = entity.links
@@ -1475,12 +1531,13 @@ ${linksBlock || '(none)'}`
     0.3
   )
   if ('error' in result) {
-    return { ...heuristic, error: result.error }
+    // Keep digest/link findings; don't persist provider errors into the feed.
+    return heuristic
   }
   try {
     const jsonMatch = extractJsonObject(result.text)
     if (!jsonMatch) {
-      return { ...heuristic, error: 'AI returned no JSON — showing heuristic collect.' }
+      return heuristic
     }
     const parsed = JSON.parse(jsonMatch) as { findings?: unknown }
     const findings = Array.isArray(parsed.findings)
@@ -1529,9 +1586,8 @@ ${linksBlock || '(none)'}`
       collectedAt,
       mode: 'ai'
     }
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err)
-    return { ...heuristic, error: `AI parse failed: ${msg}` }
+  } catch {
+    return heuristic
   }
 }
 
@@ -1776,6 +1832,15 @@ function registerIpc(): void {
     }
   )
 
+  ipcMain.handle('entities:delete', async (_e, payload: { id: string }) => {
+    const store = await loadEntities()
+    const next = store.entities.filter((e) => e.id !== payload.id)
+    if (next.length === store.entities.length) throw new Error('Entity not found')
+    store.entities = next
+    await saveEntities(store)
+    return store
+  })
+
   ipcMain.handle(
     'entities:profile',
     async (_e, payload: { entityId: string; force?: boolean }) => {
@@ -1907,7 +1972,11 @@ function registerIpc(): void {
   ipcMain.handle('nav:go', async (_e, url: string) => {
     if (!browserView) return
     let target = url.trim()
-    if (!/^https?:\/\//i.test(target)) target = `https://${target}`
+    if (/^sombr:\/\//i.test(target)) {
+      // Keep internal pages as-is (e.g. sombr://home).
+    } else if (!/^https?:\/\//i.test(target)) {
+      target = `https://${target}`
+    }
     currentUrl = target
     emitNavState()
     await browserView.webContents.loadURL(target)
@@ -1932,22 +2001,6 @@ function registerIpc(): void {
       canGoBack: wc.canGoBack(),
       canGoForward: wc.canGoForward(),
       isLoading
-    }
-  })
-
-  ipcMain.handle('page:reader', async () => {
-    const { html, url, title } = await extractPageHtml()
-    const article = parseArticle(html, url)
-    if (!article) {
-      return { ok: false as const, error: 'Could not extract a readable article from this page.', title, url }
-    }
-    return {
-      ok: true as const,
-      title: article.title || title,
-      byline: article.byline,
-      content: article.content,
-      textContent: article.textContent,
-      url
     }
   })
 
@@ -2094,7 +2147,38 @@ function sendToFocusedWindow(channel: string): void {
   win?.webContents.send(channel)
 }
 
+function sombrPageName(requestUrl: string): string {
+  try {
+    const u = new URL(requestUrl)
+    const host = u.hostname.toLowerCase()
+    if (host) return host
+    return u.pathname.replace(/^\//, '').split('/')[0]?.toLowerCase() || 'home'
+  } catch {
+    return 'home'
+  }
+}
+
+function registerSombrProtocol(): void {
+  protocol.handle('sombr', (request) => {
+    const page = sombrPageName(request.url)
+    if (page === 'home' || page === '') {
+      return new Response(homeHtml, {
+        headers: {
+          'content-type': 'text/html; charset=utf-8',
+          'cache-control': 'no-cache'
+        }
+      })
+    }
+    return new Response(`Unknown Sombr page: ${page}`, {
+      status: 404,
+      headers: { 'content-type': 'text/plain; charset=utf-8' }
+    })
+  })
+}
+
 app.whenReady().then(() => {
+  applyAppIcon()
+  registerSombrProtocol()
   void loadAiSettings()
   const settingsItem = {
     label: 'Settings…',

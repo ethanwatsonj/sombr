@@ -2,7 +2,7 @@
   "name": "sombr",
   "productName": "Sombr",
   "version": "0.1.0",
-  "description": "Sombr — hybrid browser + entities library with Reader and tab digest capture",
+  "description": "Sombr — hybrid browser + entities library with tab digest capture",
   "main": "./out/main/index.js",
   "author": "Ethan Watson",
   "license": "MIT",
@@ -17,17 +17,23 @@
     "appId": "com.ethanwatsonj.sombr",
     "productName": "Sombr",
     "mac": {
+      "icon": "resources/icon.icns",
       "extendInfo": {
         "CFBundleName": "Sombr",
         "CFBundleDisplayName": "Sombr"
       }
+    },
+    "linux": {
+      "icon": "resources/icon.png"
+    },
+    "win": {
+      "icon": "resources/icon.png"
     }
   },
   "dependencies": {
     "@base-ui/react": "^1.8.0",
     "@fontsource/plus-jakarta-sans": "^5.3.0",
     "@mozilla/readability": "^0.6.0",
-    "dompurify": "^3.2.6",
     "linkedom": "^0.18.11",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"

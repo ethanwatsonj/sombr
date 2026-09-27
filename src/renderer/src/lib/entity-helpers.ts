@@ -1,15 +1,5 @@
 import type { CollectFinding, Entity, EntityAiProfile, EntityLink, EntityType, PageDigest } from '../../../preload/index'
 
-export type ReaderState =
-  | null
-  | {
-      title: string
-      byline: string
-      contentHtml: string
-      url: string
-    }
-  | { error: string; title: string; url: string }
-
 export type EntityDraft = {
   name: string
   type: EntityType | null

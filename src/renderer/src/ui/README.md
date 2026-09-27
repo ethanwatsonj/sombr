@@ -4,7 +4,13 @@ Local design-system components (Kumo-style architecture: tokens + Base UI + Tail
 
 ## Browse in the app
 
-**File → Design System** (shortcut **⌘⇧D** / **Ctrl+Shift+D**) opens a gallery in the main pane: color tokens, type scale, and live `ui/` examples. Use **Browser** in the chrome bar to return to the web view.
+**File → Design System** (shortcut **⌘⇧D** / **Ctrl+Shift+D**) or the nav-rail swatch opens a Storybook-style gallery:
+
+- **Sidebar** — Kitchen Sink (home), Getting started, Foundations, Components
+- **Kitchen Sink** — landing overview of tokens + every live demo
+- Focused pages for colors, type, and each `ui/` primitive
+
+Use **Browser** in the nav rail to return to the web view.
 
 ## Where things live
 
@@ -13,8 +19,9 @@ Local design-system components (Kumo-style architecture: tokens + Base UI + Tail
 | `styles/tokens.css` | CSS variables (color, type, space, radius). Edit here to restyle. |
 | `styles/index.css` | Tailwind import + `@theme` wiring tokens → utilities |
 | `styles/app.css` | Layout / feature class names still migrating onto components |
-| `ui/` | Button, Input, IconButton, Surface, Text, Textarea |
-| `features/` | Screen pieces (sidebar, entity page, browser chrome, design system gallery, …) |
+| `ui/` | Button, Input, IconButton, Surface, Text, Textarea, ExplodedAsterisk |
+| `features/design-system/` | Gallery: `registry.ts`, sidebar, demos, pages |
+| `features/` | Screen pieces (sidebar, entity page, browser chrome, …) |
 | `lib/` | Non-UI helpers (`cn`, classifyLink, formatters) |
 
 ## Add a component
@@ -23,7 +30,7 @@ Local design-system components (Kumo-style architecture: tokens + Base UI + Tail
 2. Export it from `ui/index.ts`.
 3. Prefer token-backed utilities over hard-coded hex.
 4. Use `cn()` from `lib/cn.ts` for class merges; `cva` for variants (see `button.tsx`).
-5. Optionally add a live example on the Design System page (`features/design-system/DesignSystemPage.tsx`).
+5. Add a live demo in `features/design-system/demos/`, a page in `features/design-system/pages/`, and register both in `features/design-system/registry.ts` (sidebar picks it up automatically).
 
 ## Run
 

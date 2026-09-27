@@ -8,7 +8,7 @@ const textVariants = cva('text-fg', {
       body: 'text-[13px] leading-[1.45]',
       muted: 'text-[12px] text-muted leading-[1.45]',
       kicker:
-        'text-[11px] font-[560] uppercase tracking-[0.08em] text-muted',
+        'text-[11px] font-[560] tracking-[-0.01em] text-muted',
       masthead:
         'text-[40px] font-semibold tracking-[-0.04em] leading-[1.08]',
       title: 'text-[16px] font-[560] tracking-[-0.02em]',

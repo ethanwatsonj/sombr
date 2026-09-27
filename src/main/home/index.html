@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sombr</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f4f4f2;
+        --fg: #0a0a0a;
+        --muted: #5c5c5c;
+        --border: #e2e2de;
+        --surface: rgba(255, 255, 255, 0.72);
+        --primary: #0a0a0a;
+        --primary-fg: #fafafa;
+        --font: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        min-height: 100%;
+      }
+
+      body {
+        font-family: var(--font);
+        font-feature-settings: 'ss01' on, 'cv11' on;
+        -webkit-font-smoothing: antialiased;
+        color: var(--fg);
+        background:
+          radial-gradient(1200px 700px at 12% -10%, rgba(255, 255, 255, 0.95), transparent 55%),
+          radial-gradient(900px 600px at 100% 0%, rgba(210, 210, 204, 0.55), transparent 50%),
+          linear-gradient(180deg, #efefec 0%, var(--bg) 42%, #ebebe7 100%);
+      }
+
+      .shell {
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        padding: 48px 24px 64px;
+      }
+
+      .stage {
+        width: min(640px, 100%);
+        animation: rise 700ms cubic-bezier(0.22, 1, 0.36, 1) both;
+      }
+
+      @keyframes rise {
+        from {
+          opacity: 0;
+          transform: translateY(14px);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0);
+        }
+      }
+
+      .brand {
+        margin: 0;
+        font-size: clamp(48px, 9vw, 72px);
+        font-weight: 600;
+        letter-spacing: -0.04em;
+        line-height: 0.95;
+      }
+
+      .lede {
+        margin: 18px 0 0;
+        max-width: 28ch;
+        font-size: clamp(18px, 2.6vw, 22px);
+        font-weight: 500;
+        letter-spacing: -0.02em;
+        line-height: 1.35;
+      }
+
+      .sub {
+        margin: 12px 0 0;
+        max-width: 38ch;
+        font-size: 15px;
+        line-height: 1.5;
+        color: var(--muted);
+      }
+
+      .go {
+        margin-top: 28px;
+        display: flex;
+        gap: 8px;
+        align-items: stretch;
+        animation: rise 800ms cubic-bezier(0.22, 1, 0.36, 1) 80ms both;
+      }
+
+      .go input {
+        flex: 1;
+        min-width: 0;
+        height: 44px;
+        padding: 0 14px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--surface);
+        backdrop-filter: blur(10px);
+        font: inherit;
+        font-size: 14px;
+        letter-spacing: -0.01em;
+        color: var(--fg);
+        outline: none;
+      }
+
+      .go input:focus {
+        border-color: #bdbdb8;
+        box-shadow: 0 0 0 3px rgba(10, 10, 10, 0.06);
+      }
+
+      .go button {
+        height: 44px;
+        padding: 0 16px;
+        border: 0;
+        border-radius: 8px;
+        background: var(--primary);
+        color: var(--primary-fg);
+        font: inherit;
+        font-size: 13px;
+        font-weight: 560;
+        letter-spacing: -0.01em;
+        cursor: pointer;
+      }
+
+      .go button:hover {
+        background: #1f1f1f;
+      }
+
+      .guide {
+        margin: 40px 0 0;
+        padding: 0;
+        list-style: none;
+        display: grid;
+        gap: 18px;
+        animation: rise 900ms cubic-bezier(0.22, 1, 0.36, 1) 140ms both;
+      }
+
+      .guide li {
+        display: grid;
+        grid-template-columns: 28px 1fr;
+        gap: 12px;
+        align-items: start;
+      }
+
+      .guide .n {
+        width: 28px;
+        height: 28px;
+        display: grid;
+        place-items: center;
+        border-radius: 999px;
+        background: rgba(10, 10, 10, 0.06);
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: -0.02em;
+      }
+
+      .guide strong {
+        display: block;
+        font-size: 14px;
+        font-weight: 560;
+        letter-spacing: -0.01em;
+      }
+
+      .guide span {
+        display: block;
+        margin-top: 3px;
+        font-size: 13px;
+        line-height: 1.45;
+        color: var(--muted);
+      }
+
+      .hint {
+        margin: 36px 0 0;
+        font-size: 12px;
+        color: var(--muted);
+        letter-spacing: -0.01em;
+        animation: rise 900ms cubic-bezier(0.22, 1, 0.36, 1) 200ms both;
+      }
+
+      .hint code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11px;
+        padding: 2px 6px;
+        border-radius: 4px;
+        background: rgba(10, 10, 10, 0.05);
+      }
+    </style>
+  </head>
+  <body>
+    <main class="shell">
+      <div class="stage">
+        <h1 class="brand">Sombr</h1>
+        <p class="lede">A browser with a memory for people, projects, and pages.</p>
+        <p class="sub">
+          Browse the live web, flip into Reader, and capture what matters into entity
+          dossiers you can return to.
+        </p>
+
+        <form class="go" id="go" action="#" method="get">
+          <input
+            id="q"
+            name="q"
+            type="text"
+            spellcheck="false"
+            autocomplete="off"
+            placeholder="Type a URL to start browsing…"
+            aria-label="URL"
+          />
+          <button type="submit">Go</button>
+        </form>
+
+        <ol class="guide">
+          <li>
+            <span class="n">1</span>
+            <div>
+              <strong>Browse &amp; Reader</strong>
+              <span>Open any page in the address bar. Use Reader when you want the clean article.</span>
+            </div>
+          </li>
+          <li>
+            <span class="n">2</span>
+            <div>
+              <strong>Capture into an entity</strong>
+              <span>
+                Switch to Entities and use the capture control to save the current tab — Sombr
+                drafts a person, project, or area from the page.
+              </span>
+            </div>
+          </li>
+          <li>
+            <span class="n">3</span>
+            <div>
+              <strong>Build dossiers</strong>
+              <span>
+                Open an entity for a newspaper-style profile: links, presence, and notes that grow
+                as you browse.
+              </span>
+            </div>
+          </li>
+        </ol>
+
+        <p class="hint">This page is always at <code>sombr://home</code> — set it as your start URL anytime.</p>
+      </div>
+    </main>
+    <script>
+      ;(function () {
+        var form = document.getElementById('go')
+        var input = document.getElementById('q')
+        if (!form || !input) return
+
+        form.addEventListener('submit', function (e) {
+          e.preventDefault()
+          var raw = String(input.value || '').trim()
+          if (!raw) {
+            input.focus()
+            return
+          }
+          if (/^sombr:\/\//i.test(raw)) {
+            location.href = raw
+            return
+          }
+          if (!/^https?:\/\//i.test(raw)) {
+            if (/^[\w.-]+\.[a-z]{2,}([/:].*)?$/i.test(raw) || raw.startsWith('localhost')) {
+              raw = 'https://' + raw
+            } else {
+              raw = 'https://www.google.com/search?q=' + encodeURIComponent(raw)
+            }
+          }
+          location.href = raw
+        })
+      })()
+    </script>
+  </body>
+</html>

@@ -1,4 +1,5 @@
 export { Button, buttonVariants, type ButtonProps } from './button'
+export { ExplodedAsterisk } from './exploded-asterisk'
 export { IconButton, type IconButtonProps } from './icon-button'
 export { Input, type InputProps } from './input'
 export { Textarea, type TextareaProps } from './textarea'

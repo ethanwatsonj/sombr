@@ -1,5 +1,4 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react'
-import DOMPurify from 'dompurify'
 import type {
   EntityLink,
   EntityType,
@@ -11,24 +10,30 @@ import {
   emptyDraft,
   normalizeUrl,
   type EntityDraft,
-  type ProfileUiState,
-  type ReaderState
+  type ProfileUiState
 } from '@renderer/lib/entity-helpers'
 import { NavRail, type AppMode } from '@renderer/features/nav-rail/NavRail'
 import { EntitiesSidebar } from '@renderer/features/entities-sidebar/EntitiesSidebar'
-import { BrowserChrome } from '@renderer/features/browser-chrome/BrowserChrome'
+import { TabsSidebar } from '@renderer/features/tabs-sidebar/TabsSidebar'
+import {
+  BrowserChrome,
+  WindowChrome
+} from '@renderer/features/browser-chrome/BrowserChrome'
 import { EntityPage } from '@renderer/features/entity-page/EntityPage'
 import { DesignSystemPage } from '@renderer/features/design-system/DesignSystemPage'
+import { DesignSystemSidebar } from '@renderer/features/design-system/DesignSystemSidebar'
+import {
+  DEFAULT_DS_PAGE,
+  type DsPageId
+} from '@renderer/features/design-system/registry'
 import { SettingsModal } from '@renderer/features/settings/SettingsModal'
 
 const ICON_RAIL_WIDTH = 52
 const ENTITIES_SIDEBAR_WIDTH = 240
-/** Matches renderer `--pane-inset` — BrowserView left edge clears the shell margin. */
-const PANE_INSET = 8
 
 export default function App(): React.JSX.Element {
   const [nav, setNav] = useState<NavState>({
-    url: 'https://example.com/',
+    url: 'sombr://home',
     canGoBack: false,
     canGoForward: false,
     isLoading: false
@@ -47,27 +52,30 @@ export default function App(): React.JSX.Element {
   const [linkUrl, setLinkUrl] = useState('')
   const [linkLabel, setLinkLabel] = useState('')
   const [busy, setBusy] = useState(false)
-  const [readerOpen, setReaderOpen] = useState(false)
-  const [reader, setReader] = useState<ReaderState>(null)
   const [profileUi, setProfileUi] = useState<ProfileUiState>({ status: 'idle' })
   const [aiConfigured, setAiConfigured] = useState(false)
   const [archiveOpen, setArchiveOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [designSystemOpen, setDesignSystemOpen] = useState(false)
+  const [editingEntityId, setEditingEntityId] = useState<string | null>(null)
+  const [dsPageId, setDsPageId] = useState<DsPageId>(DEFAULT_DS_PAGE)
   const renameInputRef = useRef<HTMLInputElement>(null)
   const draftNameRef = useRef<HTMLInputElement>(null)
   const profileRequestRef = useRef(0)
 
+  const designSystemOpen = appMode === 'design-system'
   const entityPageOpen =
-    appMode === 'entity' && Boolean(selectedEntityId) && !draftOpen && !designSystemOpen
+    appMode === 'entity' && Boolean(selectedEntityId) && !draftOpen
   const entityEmptyOpen =
-    appMode === 'entity' && !selectedEntityId && !draftOpen && !designSystemOpen
-  const mainPaneOverlay = entityPageOpen || entityEmptyOpen || designSystemOpen
+    appMode === 'entity' && !selectedEntityId && !draftOpen
+  const mainPaneOverlay =
+    entityPageOpen || entityEmptyOpen || designSystemOpen || settingsOpen
   const showEntitiesSidebar = appMode === 'entity'
+  const showTabsSidebar = appMode === 'browser'
+  const showDesignSystemSidebar = appMode === 'design-system'
+  const shellHasSidebar =
+    showEntitiesSidebar || showTabsSidebar || showDesignSystemSidebar
   const browserLeftInset =
-    PANE_INSET +
-    ICON_RAIL_WIDTH +
-    (showEntitiesSidebar ? ENTITIES_SIDEBAR_WIDTH : 0)
+    ICON_RAIL_WIDTH + (shellHasSidebar ? ENTITIES_SIDEBAR_WIDTH : 0)
 
   useEffect(() => {
     void window.browserNotes.entitiesLoad().then(setEntitiesStore)
@@ -86,7 +94,7 @@ export default function App(): React.JSX.Element {
       setPresenceStatus(null)
       setArchiveOpen(true)
       setSelectedEntityId(null)
-      setDesignSystemOpen(false)
+      setEditingEntityId(null)
       setAppMode('entity')
       setProfileUi({ status: 'idle' })
     })
@@ -95,11 +103,11 @@ export default function App(): React.JSX.Element {
     })
     const offDesignSystem = window.browserNotes.onOpenDesignSystem(() => {
       setDraftOpen(false)
-      setReaderOpen(false)
-      setReader(null)
       setSelectedEntityId(null)
+      setEditingEntityId(null)
       setProfileUi({ status: 'idle' })
-      setDesignSystemOpen(true)
+      setDsPageId(DEFAULT_DS_PAGE)
+      setAppMode('design-system')
     })
     return () => {
       offNav()
@@ -125,7 +133,10 @@ export default function App(): React.JSX.Element {
   useEffect(() => {
     void window.browserNotes.browserSetVisible(!mainPaneOverlay, browserLeftInset)
     return () => {
-      void window.browserNotes.browserSetVisible(true, PANE_INSET + ICON_RAIL_WIDTH)
+      void window.browserNotes.browserSetVisible(
+        true,
+        ICON_RAIL_WIDTH + ENTITIES_SIDEBAR_WIDTH
+      )
     }
   }, [mainPaneOverlay, browserLeftInset])
 
@@ -142,6 +153,14 @@ export default function App(): React.JSX.Element {
 
   const selectedEntity =
     entitiesStore.entities.find((e) => e.id === selectedEntityId) ?? null
+  const editingEntity =
+    entitiesStore.entities.find((e) => e.id === editingEntityId) ?? null
+  const editingProfile =
+    editingEntity && editingEntity.id === selectedEntityId
+      ? profileUi.status === 'ready' || profileUi.status === 'error'
+        ? profileUi.profile
+        : editingEntity.aiProfile
+      : editingEntity?.aiProfile
 
   function closeArchive(): void {
     setArchiveOpen(false)
@@ -198,61 +217,43 @@ export default function App(): React.JSX.Element {
   function goToBrowser(): void {
     setAppMode('browser')
     setSelectedEntityId(null)
-    setDesignSystemOpen(false)
     setArchiveOpen(false)
     setProfileUi({ status: 'idle' })
   }
 
   function goToEntity(): void {
     setAppMode('entity')
-    setDesignSystemOpen(false)
-    setReaderOpen(false)
-    setReader(null)
+  }
+
+  function goToDesignSystem(): void {
+    setDraftOpen(false)
+    setSelectedEntityId(null)
+    setEditingEntityId(null)
+    setArchiveOpen(false)
+    setProfileUi({ status: 'idle' })
+    setDsPageId(DEFAULT_DS_PAGE)
+    setAppMode('design-system')
   }
 
   function handleModeChange(mode: AppMode): void {
     if (mode === 'browser') goToBrowser()
-    else goToEntity()
+    else if (mode === 'entity') goToEntity()
+    else goToDesignSystem()
   }
 
   async function submitUrl(e: FormEvent): Promise<void> {
     e.preventDefault()
     goToBrowser()
-    setReaderOpen(false)
-    setReader(null)
-    await window.browserNotes.browserSetVisible(true, PANE_INSET + ICON_RAIL_WIDTH)
+    await window.browserNotes.browserSetVisible(
+      true,
+      ICON_RAIL_WIDTH + ENTITIES_SIDEBAR_WIDTH
+    )
     await window.browserNotes.navGo(urlDraft)
-  }
-
-  async function toggleReader(): Promise<void> {
-    if (mainPaneOverlay) goToBrowser()
-    if (readerOpen) {
-      setReaderOpen(false)
-      return
-    }
-    setBusy(true)
-    try {
-      const result = await window.browserNotes.pageReader()
-      if (!result.ok) {
-        setReader({ error: result.error, title: result.title, url: result.url })
-      } else {
-        setReader({
-          title: result.title,
-          byline: result.byline,
-          contentHtml: DOMPurify.sanitize(result.content),
-          url: result.url
-        })
-      }
-      setReaderOpen(true)
-    } finally {
-      setBusy(false)
-    }
   }
 
   async function startCaptureFromTab(): Promise<void> {
     setArchiveOpen(false)
     setSelectedEntityId(null)
-    setDesignSystemOpen(false)
     setAppMode('entity')
     setDigestError(null)
     setPresenceStatus(null)
@@ -376,35 +377,38 @@ export default function App(): React.JSX.Element {
   }
 
   async function addLink(): Promise<void> {
-    if (!selectedEntity) return
+    const target = editingEntity ?? selectedEntity
+    if (!target) return
     const url = linkUrl.trim()
     if (!url) return
     const links: EntityLink[] = [
-      ...selectedEntity.links,
+      ...target.links,
       {
         id: crypto.randomUUID(),
         url: normalizeUrl(url) || url,
         label: linkLabel.trim()
       }
     ]
-    await patchEntity(selectedEntity.id, { links })
+    await patchEntity(target.id, { links })
     setLinkUrl('')
     setLinkLabel('')
   }
 
   async function removeLink(linkId: string): Promise<void> {
-    if (!selectedEntity) return
-    await patchEntity(selectedEntity.id, {
-      links: selectedEntity.links.filter((l) => l.id !== linkId)
+    const target = editingEntity ?? selectedEntity
+    if (!target) return
+    await patchEntity(target.id, {
+      links: target.links.filter((l) => l.id !== linkId)
     })
   }
 
-  async function runManualCollect(entityId: string): Promise<void> {
+  async function checkForUpdates(entityId: string): Promise<void> {
     setBusy(true)
     try {
       const result = await window.browserNotes.entitiesManualCollect({ entityId })
       setEntitiesStore(result.store)
       setAiConfigured(result.aiConfigured)
+      await loadEntityProfile(entityId, true)
     } finally {
       setBusy(false)
     }
@@ -412,136 +416,203 @@ export default function App(): React.JSX.Element {
 
   function selectEntity(id: string): void {
     setDraftOpen(false)
-    setReaderOpen(false)
-    setReader(null)
-    setDesignSystemOpen(false)
     setAppMode('entity')
     setSelectedEntityId(id)
+    if (editingEntityId !== id) setEditingEntityId(null)
   }
+
+  function openEntityEdit(id: string): void {
+    setDraftOpen(false)
+    setDigestError(null)
+    setAppMode('entity')
+    setSelectedEntityId(id)
+    setEditingEntityId(id)
+  }
+
+  function closeEntityEdit(): void {
+    setEditingEntityId(null)
+  }
+
+  const windowChromeTitle = designSystemOpen
+    ? 'Design System'
+    : entityPageOpen
+      ? selectedEntity?.name || 'Entity'
+      : 'Entities'
+  const canCheckForUpdates =
+    entityPageOpen && Boolean(selectedEntity) && profileUi.status !== 'loading'
+  const checkBusy = busy || profileUi.status === 'loading'
 
   return (
     <div className={`app mode-${appMode}`}>
-      <div className="app-shell">
+      <WindowChrome
+        mode={appMode}
+        nav={nav}
+        urlDraft={urlDraft}
+        onUrlDraft={setUrlDraft}
+        onSubmitUrl={(e) => void submitUrl(e)}
+        title={windowChromeTitle}
+        canCheckForUpdates={canCheckForUpdates}
+        checkBusy={checkBusy}
+        onCheckForUpdates={() => {
+          if (selectedEntity) void checkForUpdates(selectedEntity.id)
+        }}
+        captureBusy={busy || digesting}
+        onStartCapture={() => {
+          setEditingEntityId(null)
+          void startCaptureFromTab()
+        }}
+      />
+
+      <div className="app-body">
         <NavRail mode={appMode} onModeChange={handleModeChange} />
 
-        {showEntitiesSidebar ? (
-          <EntitiesSidebar
-            archiveOpen={archiveOpen}
-            archivedCount={archivedCount}
-            busy={busy}
-            digesting={digesting}
-            draftOpen={draftOpen}
-            digestError={digestError}
-            entityDraft={entityDraft}
-            presenceStatus={presenceStatus}
-            visibleEntities={visibleEntities}
-            selectedEntityId={selectedEntityId}
-            renamingId={renamingId}
-            renameDraft={renameDraft}
-            renameInputRef={renameInputRef}
-            draftNameRef={draftNameRef}
-            onCloseArchive={closeArchive}
-            onStartCapture={() => void startCaptureFromTab()}
-            onSelectEntity={selectEntity}
-            onBeginRename={(entity) => {
-              setRenamingId(entity.id)
-              setRenameDraft(entity.name)
-            }}
-            onRenameDraft={setRenameDraft}
-            onCommitRename={(id) => void commitRename(id)}
-            onCancelRename={(entity) => {
-              setRenamingId(null)
-              setRenameDraft(entity.name)
-            }}
-            onEntityDraftChange={(patch) =>
-              setEntityDraft((d) => ({ ...d, ...patch }))
-            }
-            onCancelDraft={() => {
-              setDraftOpen(false)
-              setEntityDraft(emptyDraft())
-              setDigestError(null)
-            }}
-            onConfirmDraft={() => void confirmEntityDraft()}
-          />
-        ) : null}
-
-        <BrowserChrome
-          entityPageOpen={entityPageOpen}
-          entityEmptyOpen={entityEmptyOpen}
-          designSystemOpen={designSystemOpen}
-          entityName={selectedEntity?.name}
-          busy={busy}
-          profileUi={profileUi}
-          nav={nav}
-          urlDraft={urlDraft}
-          readerOpen={readerOpen}
-          reader={reader}
-          onUrlDraft={setUrlDraft}
-          onSubmitUrl={(e) => void submitUrl(e)}
-          onRefreshProfile={() => {
-            if (selectedEntity) void loadEntityProfile(selectedEntity.id, true)
-          }}
-          onToggleReader={() => void toggleReader()}
-        >
-          {designSystemOpen ? (
-            <DesignSystemPage onBack={goToBrowser} />
-          ) : entityPageOpen && selectedEntity ? (
-            <EntityPage
-              entity={selectedEntity}
+        <div className={`app-shell${shellHasSidebar ? ' has-sidebar' : ''}`}>
+          {showEntitiesSidebar ? (
+            <EntitiesSidebar
+              archiveOpen={archiveOpen}
+              archivedCount={archivedCount}
               busy={busy}
-              profileUi={profileUi}
-              aiConfigured={aiConfigured}
+              digesting={digesting}
+              draftOpen={draftOpen}
+              digestError={digestError}
+              entityDraft={entityDraft}
+              presenceStatus={presenceStatus}
+              visibleEntities={visibleEntities}
+              selectedEntityId={selectedEntityId}
+              editingEntity={editingEntity}
+              editingProfile={editingProfile}
               linkUrl={linkUrl}
               linkLabel={linkLabel}
+              renamingId={renamingId}
+              renameDraft={renameDraft}
+              renameInputRef={renameInputRef}
+              draftNameRef={draftNameRef}
+              onCloseArchive={closeArchive}
+              onSelectEntity={selectEntity}
+              onBeginRename={(entity) => {
+                setRenamingId(entity.id)
+                setRenameDraft(entity.name)
+              }}
+              onRenameDraft={setRenameDraft}
+              onCommitRename={(id) => void commitRename(id)}
+              onCancelRename={(entity) => {
+                setRenamingId(null)
+                setRenameDraft(entity.name)
+              }}
+              onEntityDraftChange={(patch) =>
+                setEntityDraft((d) => ({ ...d, ...patch }))
+              }
+              onCancelDraft={() => {
+                setDraftOpen(false)
+                setEntityDraft(emptyDraft())
+                setDigestError(null)
+              }}
+              onConfirmDraft={() => void confirmEntityDraft()}
+              onArchiveEntity={(id) => {
+                const entity = entitiesStore.entities.find((e) => e.id === id)
+                if (!entity) return
+                const wasArchived = entity.archived
+                void patchEntity(id, { archived: !entity.archived }).then(() => {
+                  if (!wasArchived) {
+                    if (selectedEntityId === id) {
+                      setSelectedEntityId(null)
+                      setProfileUi({ status: 'idle' })
+                    }
+                    if (editingEntityId === id) setEditingEntityId(null)
+                  } else {
+                    setArchiveOpen(false)
+                  }
+                })
+              }}
+              onDeleteEntity={(id) => {
+                const entity = entitiesStore.entities.find((e) => e.id === id)
+                if (!entity) return
+                if (!window.confirm(`Delete “${entity.name}”? This cannot be undone.`)) {
+                  return
+                }
+                setBusy(true)
+                void window.browserNotes
+                  .entitiesDelete({ id })
+                  .then((store) => {
+                    setEntitiesStore(store)
+                    if (selectedEntityId === id) {
+                      setSelectedEntityId(null)
+                      setProfileUi({ status: 'idle' })
+                    }
+                    if (renamingId === id) setRenamingId(null)
+                    if (editingEntityId === id) setEditingEntityId(null)
+                  })
+                  .finally(() => setBusy(false))
+              }}
+              onCheckForUpdates={(id) => {
+                setSelectedEntityId(id)
+                setDraftOpen(false)
+                setAppMode('entity')
+                void checkForUpdates(id)
+              }}
+              onEditEntity={openEntityEdit}
+              onCloseEdit={closeEntityEdit}
               onLinkUrl={setLinkUrl}
               onLinkLabel={setLinkLabel}
-              onRename={(name) => void patchEntity(selectedEntity.id, { name })}
-              onType={(type) => void patchEntity(selectedEntity.id, { type })}
-              onDescription={(description) =>
-                void patchEntity(selectedEntity.id, { description })
-              }
+              onType={(type) => {
+                if (editingEntity) void patchEntity(editingEntity.id, { type })
+              }}
+              onDescription={(description) => {
+                if (editingEntity) void patchEntity(editingEntity.id, { description })
+              }}
               onAddLink={() => void addLink()}
               onRemoveLink={(id) => void removeLink(id)}
               onOpenLink={(url) => {
                 goToBrowser()
                 void window.browserNotes.navGo(url)
               }}
-              onArchive={() => {
-                const wasArchived = selectedEntity.archived
-                void patchEntity(selectedEntity.id, {
-                  archived: !selectedEntity.archived
-                }).then(() => {
-                  if (!wasArchived) {
-                    setSelectedEntityId(null)
-                    setProfileUi({ status: 'idle' })
-                  } else {
-                    setArchiveOpen(false)
-                  }
-                })
-              }}
-              onRefresh={() => void loadEntityProfile(selectedEntity.id, true)}
-              onManualCollect={() => runManualCollect(selectedEntity.id)}
-              onPinFinding={(findingId) => {
-                const pinned = selectedEntity.pinnedFindingIds ?? []
-                if (pinned.includes(findingId) || pinned.length >= 3) return
-                void patchEntity(selectedEntity.id, {
-                  pinnedFindingIds: [...pinned, findingId].slice(0, 3)
-                })
-              }}
-              onUnpinFinding={(findingId) => {
-                const pinned = selectedEntity.pinnedFindingIds ?? []
-                void patchEntity(selectedEntity.id, {
-                  pinnedFindingIds: pinned.filter((id) => id !== findingId)
-                })
-              }}
             />
-          ) : entityEmptyOpen ? (
-            <div className="entity-empty">
-              <strong>Entities</strong>
-              <p>Select an entity from the list, or capture the current tab.</p>
-            </div>
+          ) : showTabsSidebar ? (
+            <TabsSidebar nav={nav} />
+          ) : showDesignSystemSidebar ? (
+            <DesignSystemSidebar activeId={dsPageId} onSelect={setDsPageId} />
           ) : null}
-        </BrowserChrome>
+
+          <BrowserChrome
+            showBrowserSlot={!entityPageOpen && !entityEmptyOpen && !designSystemOpen}
+            nav={nav}
+          >
+            {designSystemOpen ? (
+              <DesignSystemPage activeId={dsPageId} />
+            ) : entityPageOpen && selectedEntity ? (
+              <EntityPage
+                entity={selectedEntity}
+                busy={busy}
+                profileUi={profileUi}
+                aiConfigured={aiConfigured}
+                onRename={(name) => void patchEntity(selectedEntity.id, { name })}
+                onOpenLink={(url) => {
+                  goToBrowser()
+                  void window.browserNotes.navGo(url)
+                }}
+                onCheckForUpdates={() => checkForUpdates(selectedEntity.id)}
+                onPinFinding={(findingId) => {
+                  const pinned = selectedEntity.pinnedFindingIds ?? []
+                  if (pinned.includes(findingId) || pinned.length >= 3) return
+                  void patchEntity(selectedEntity.id, {
+                    pinnedFindingIds: [...pinned, findingId].slice(0, 3)
+                  })
+                }}
+                onUnpinFinding={(findingId) => {
+                  const pinned = selectedEntity.pinnedFindingIds ?? []
+                  void patchEntity(selectedEntity.id, {
+                    pinnedFindingIds: pinned.filter((id) => id !== findingId)
+                  })
+                }}
+              />
+            ) : entityEmptyOpen ? (
+              <div className="entity-empty">
+                <strong>Entities</strong>
+                <p>Select an entity from the list, or capture the current tab.</p>
+              </div>
+            ) : null}
+          </BrowserChrome>
+        </div>
       </div>
 
       {settingsOpen ? (

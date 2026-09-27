@@ -139,7 +139,7 @@ export function SettingsModal(props: {
                   value={model}
                   onChange={(e) => setModel(e.target.value)}
                   spellCheck={false}
-                  placeholder="gpt-4o-mini or gemini-2.0-flash"
+                  placeholder="gpt-4o-mini or gemini-3.8-flash"
                   disabled={saving}
                   className="h-8"
                 />

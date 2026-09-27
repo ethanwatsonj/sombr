@@ -141,6 +141,8 @@ const api = {
     aiProfile?: EntityAiProfile | null
     manualCollect?: EntityManualCollect | null
   }): Promise<EntitiesStore> => ipcRenderer.invoke('entities:update', payload),
+  entitiesDelete: (payload: { id: string }): Promise<EntitiesStore> =>
+    ipcRenderer.invoke('entities:delete', payload),
   entitiesCollectPresence: (payload: {
     entityId: string
     seedUrl?: string
@@ -211,17 +213,6 @@ const api = {
     ipcRenderer.on('menu:open-design-system', listener)
     return () => ipcRenderer.removeListener('menu:open-design-system', listener)
   },
-  pageReader: (): Promise<
-    | {
-        ok: true
-        title: string
-        byline: string
-        content: string
-        textContent: string
-        url: string
-      }
-    | { ok: false; error: string; title: string; url: string }
-  > => ipcRenderer.invoke('page:reader'),
   pageDigest: (): Promise<
     { ok: true; digest: PageDigest } | { ok: false; error: string }
   > => ipcRenderer.invoke('page:digest'),

@@ -1,4 +1,4 @@
-export type AppMode = 'browser' | 'entity'
+export type AppMode = 'browser' | 'entity' | 'design-system'
 
 export type NavRailProps = {
   mode: AppMode
@@ -44,6 +44,49 @@ function LayersIcon(): React.JSX.Element {
   )
 }
 
+function SwatchIcon(): React.JSX.Element {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <rect
+        x="3.5"
+        y="3.5"
+        width="8"
+        height="8"
+        rx="1.5"
+        stroke="currentColor"
+        strokeWidth="1.6"
+      />
+      <rect
+        x="12.5"
+        y="3.5"
+        width="8"
+        height="8"
+        rx="1.5"
+        stroke="currentColor"
+        strokeWidth="1.6"
+      />
+      <rect
+        x="3.5"
+        y="12.5"
+        width="8"
+        height="8"
+        rx="1.5"
+        stroke="currentColor"
+        strokeWidth="1.6"
+      />
+      <rect
+        x="12.5"
+        y="12.5"
+        width="8"
+        height="8"
+        rx="1.5"
+        stroke="currentColor"
+        strokeWidth="1.6"
+      />
+    </svg>
+  )
+}
+
 export function NavRail(props: NavRailProps): React.JSX.Element {
   const { mode, onModeChange } = props
 
@@ -70,6 +113,16 @@ export function NavRail(props: NavRailProps): React.JSX.Element {
           onClick={() => onModeChange('entity')}
         >
           <LayersIcon />
+        </button>
+        <button
+          type="button"
+          className={`nav-rail-btn${mode === 'design-system' ? ' active' : ''}`}
+          aria-label="Design System"
+          aria-current={mode === 'design-system' ? 'page' : undefined}
+          title="Design System"
+          onClick={() => onModeChange('design-system')}
+        >
+          <SwatchIcon />
         </button>
       </div>
     </nav>

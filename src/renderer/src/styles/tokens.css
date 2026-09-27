@@ -3,35 +3,106 @@
 :root {
   color-scheme: light;
 
-  /* Color */
-  --color-bg: #fafafa;
-  --color-fg: #0a0a0a;
-  --color-muted: #666666;
-  --color-border: #eaeaea;
-  --color-border-strong: #d4d4d4;
-  --color-primary: #0a0a0a;
-  --color-primary-fg: #fafafa;
-  --color-panel: #fafafa;
-  --color-chrome: #ffffff;
-  --color-hover: #f2f2f2;
-  --color-selected: #ebebeb;
-  --color-surface: #ffffff;
-  --color-clip: #f5f5f5;
-  --color-danger: #b91c1c;
-  --color-warn: #9a3412;
-  --color-overlay: rgba(10, 10, 10, 0.35);
+  /*
+   * 10-step color scales (Geist / Tailwind / Kumo pattern)
+   * Steps encode role, not just lightness:
+   *   100 bg · 200 hover bg · 300 active bg
+   *   400 border · 500 hover border · 600 active border
+   *   700 high-contrast bg · 800 hover high-contrast bg
+   *   900 secondary text/icons · 1000 primary text/icons
+   */
 
-  --color-stone-50: oklch(98.5% 0.001 106.423);
-  --color-stone-100: oklch(97% 0.001 106.424);
-  --color-stone-200: oklch(92.3% 0.003 48.717);
-  --color-stone-300: oklch(86.9% 0.005 56.366);
-  --color-stone-400: oklch(70.9% 0.01 56.259);
-  --color-stone-500: oklch(55.3% 0.013 58.071);
-  --color-stone-600: oklch(44.4% 0.011 73.639);
-  --color-stone-700: oklch(37.4% 0.01 67.558);
-  --color-stone-800: oklch(26.8% 0.007 34.298);
-  --color-stone-900: oklch(21.6% 0.006 56.043);
-  --color-stone-950: oklch(14.7% 0.004 49.25);
+  /* Gray */
+  --color-gray-100: oklch(98.5% 0.001 106.423);
+  --color-gray-200: oklch(97% 0.001 106.424);
+  --color-gray-300: oklch(92.3% 0.003 48.717);
+  --color-gray-400: oklch(86.9% 0.005 56.366);
+  --color-gray-500: oklch(70.9% 0.01 56.259);
+  --color-gray-600: oklch(55.3% 0.013 58.071);
+  --color-gray-700: oklch(44.4% 0.011 73.639);
+  --color-gray-800: oklch(37.4% 0.01 67.558);
+  --color-gray-900: oklch(26.8% 0.007 34.298);
+  --color-gray-1000: oklch(14.7% 0.004 49.25);
+
+  /* Gray alpha — translucent overlays (borders, hovers, scrims) */
+  --color-gray-alpha-100: rgb(0 0 0 / 0.04);
+  --color-gray-alpha-200: rgb(0 0 0 / 0.06);
+  --color-gray-alpha-300: rgb(0 0 0 / 0.08);
+  --color-gray-alpha-400: rgb(0 0 0 / 0.1);
+  --color-gray-alpha-500: rgb(0 0 0 / 0.16);
+  --color-gray-alpha-600: rgb(0 0 0 / 0.24);
+  --color-gray-alpha-700: rgb(0 0 0 / 0.4);
+  --color-gray-alpha-800: rgb(0 0 0 / 0.56);
+  --color-gray-alpha-900: rgb(0 0 0 / 0.72);
+  --color-gray-alpha-1000: rgb(0 0 0 / 0.9);
+
+  /* Blue */
+  --color-blue-100: oklch(97% 0.014 254.604);
+  --color-blue-200: oklch(93.2% 0.032 255.585);
+  --color-blue-300: oklch(88.2% 0.059 254.128);
+  --color-blue-400: oklch(80.9% 0.105 251.813);
+  --color-blue-500: oklch(70.7% 0.165 254.624);
+  --color-blue-600: oklch(62.3% 0.214 259.815);
+  --color-blue-700: oklch(54.6% 0.245 262.881);
+  --color-blue-800: oklch(48.8% 0.243 264.376);
+  --color-blue-900: oklch(42.4% 0.199 265.638);
+  --color-blue-1000: oklch(28.2% 0.091 267.935);
+
+  /* Red */
+  --color-red-100: oklch(97.1% 0.013 17.38);
+  --color-red-200: oklch(93.6% 0.032 17.717);
+  --color-red-300: oklch(88.5% 0.062 18.334);
+  --color-red-400: oklch(80.8% 0.114 19.571);
+  --color-red-500: oklch(70.4% 0.191 22.216);
+  --color-red-600: oklch(63.7% 0.237 25.331);
+  --color-red-700: oklch(57.7% 0.245 27.325);
+  --color-red-800: oklch(50.5% 0.213 27.518);
+  --color-red-900: oklch(44.4% 0.177 26.899);
+  --color-red-1000: oklch(25.8% 0.092 26.042);
+
+  /* Amber */
+  --color-amber-100: oklch(98.7% 0.022 95.277);
+  --color-amber-200: oklch(96.2% 0.059 95.617);
+  --color-amber-300: oklch(92.4% 0.12 95.746);
+  --color-amber-400: oklch(87.9% 0.169 91.605);
+  --color-amber-500: oklch(82.8% 0.189 84.429);
+  --color-amber-600: oklch(76.9% 0.188 70.08);
+  --color-amber-700: oklch(66.6% 0.179 58.318);
+  --color-amber-800: oklch(55.5% 0.163 48.998);
+  --color-amber-900: oklch(47.3% 0.137 46.201);
+  --color-amber-1000: oklch(27.9% 0.077 45.635);
+
+  /* Green */
+  --color-green-100: oklch(98.2% 0.018 155.826);
+  --color-green-200: oklch(96.2% 0.044 156.743);
+  --color-green-300: oklch(92.5% 0.084 155.995);
+  --color-green-400: oklch(87.1% 0.15 154.449);
+  --color-green-500: oklch(79.2% 0.209 151.711);
+  --color-green-600: oklch(72.3% 0.219 149.579);
+  --color-green-700: oklch(62.7% 0.194 149.214);
+  --color-green-800: oklch(52.7% 0.154 150.069);
+  --color-green-900: oklch(44.8% 0.119 151.328);
+  --color-green-1000: oklch(26.6% 0.065 152.934);
+
+  /* Semantic — prefer these in UI; values resolve from the scales */
+  --color-bg: var(--color-gray-100);
+  --color-fg: var(--color-gray-1000);
+  --color-muted: var(--color-gray-600);
+  --color-border: var(--color-gray-300);
+  --color-border-strong: var(--color-gray-400);
+  --color-primary: var(--color-gray-1000);
+  --color-primary-fg: var(--color-gray-100);
+  --color-panel: var(--color-gray-100);
+  --color-chrome: #ffffff;
+  --color-hover: var(--color-gray-200);
+  --color-selected: var(--color-gray-300);
+  --color-surface: #ffffff;
+  --color-clip: var(--color-gray-200);
+  --color-danger: var(--color-red-800);
+  --color-warn: var(--color-amber-900);
+  --color-overlay: var(--color-gray-alpha-700);
+  --color-info: var(--color-blue-800);
+  --color-success: var(--color-green-800);
 
   /* Type */
   --font-sans:
@@ -57,8 +128,8 @@
   --letter-tighter: -0.02em;
   --letter-display: -0.03em;
   --letter-masthead: -0.04em;
-  --letter-kicker: 0.04em;
-  --letter-wide: 0.08em;
+  --letter-kicker: -0.01em;
+  --letter-wide: 0.02em;
 
   /* Space */
   --space-1: 2px;
@@ -89,14 +160,17 @@
   --app-chrome: #e8e8e8;
   --pane-inset: 8px;
   --pane-radius: 12px;
-  /* Grey band above the contained shell (traffic lights live here) */
-  --traffic-band: 38px;
+  /* Grey band above the contained shell (traffic lights + URL chrome) */
+  --traffic-band: 44px;
+  /* Clears native traffic lights (x:14 + ~52px buttons + gap) */
+  --traffic-lights-pad: 78px;
   --rail-width: 52px;
   --sidebar-width: 240px;
-  /* Header strip inside the contained shell (URL bar / entities title) */
+  /* Header strip inside the contained shell (entity / design-system title) */
   --titlebar-height: 48px;
   --chrome-height: var(--titlebar-height);
-  --rail-bg: #f3f3f3;
+  /* Rail sits on --app-chrome; keep for any in-shell uses */
+  --rail-bg: transparent;
   --rail-fg: #737373;
   --rail-fg-active: #0a0a0a;
   --rail-hover: rgba(0, 0, 0, 0.06);
