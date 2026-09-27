@@ -99,7 +99,7 @@ const DEFAULT_GEMINI_OPENAI_BASE =
   'https://generativelanguage.googleapis.com/v1beta/openai'
 const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini'
 const DEFAULT_GEMINI_MODEL = 'gemini-2.0-flash'
-const ENTITIES_WIDTH = 240
+const ICON_RAIL_WIDTH = 52
 const CHROME_HEIGHT = 52
 
 export interface LinkPreview {
@@ -140,6 +140,8 @@ let browserView: BrowserView | null = null
 let currentUrl = DEFAULT_URL
 let isLoading = false
 let browserViewVisible = true
+/** Left inset for BrowserView: icon rail (+ entities sidebar when shown). */
+let browserLeftInset = ICON_RAIL_WIDTH
 let screenshotQueue: Promise<void> = Promise.resolve()
 let aiSettingsCache: AiSettings | null = null
 
@@ -540,9 +542,10 @@ function layoutBrowserView(): void {
   }
   mainWindow.setBrowserView(browserView)
   const [width, height] = mainWindow.getContentSize()
-  const browserWidth = Math.max(320, width - ENTITIES_WIDTH)
+  const left = Math.max(0, browserLeftInset)
+  const browserWidth = Math.max(320, width - left)
   browserView.setBounds({
-    x: ENTITIES_WIDTH,
+    x: left,
     y: CHROME_HEIGHT,
     width: browserWidth,
     height: Math.max(200, height - CHROME_HEIGHT)
@@ -550,7 +553,10 @@ function layoutBrowserView(): void {
   browserView.setAutoResize({ width: true, height: true })
 }
 
-function setBrowserViewVisible(visible: boolean): void {
+function setBrowserViewVisible(visible: boolean, leftInset?: number): void {
+  if (typeof leftInset === 'number' && Number.isFinite(leftInset)) {
+    browserLeftInset = Math.max(0, Math.round(leftInset))
+  }
   browserViewVisible = visible
   layoutBrowserView()
 }
@@ -1861,10 +1867,20 @@ function registerIpc(): void {
     }
   })
 
-  ipcMain.handle('browser:set-visible', async (_e, visible: boolean) => {
-    setBrowserViewVisible(Boolean(visible))
-    return { visible: browserViewVisible }
-  })
+  ipcMain.handle(
+    'browser:set-visible',
+    async (
+      _e,
+      payload: boolean | { visible: boolean; leftInset?: number }
+    ) => {
+      if (typeof payload === 'boolean') {
+        setBrowserViewVisible(payload)
+      } else {
+        setBrowserViewVisible(Boolean(payload?.visible), payload?.leftInset)
+      }
+      return { visible: browserViewVisible, leftInset: browserLeftInset }
+    }
+  )
 
   ipcMain.handle(
     'links:preview',

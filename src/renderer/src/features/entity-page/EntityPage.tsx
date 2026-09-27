@@ -38,7 +38,6 @@ export function EntityPage(props: {
   onManualCollect: () => Promise<void>
   onPinFinding: (findingId: string) => void
   onUnpinFinding: (findingId: string) => void
-  onBack: () => void
 }): React.JSX.Element {
   const {
     entity,
@@ -59,8 +58,7 @@ export function EntityPage(props: {
     onRefresh,
     onManualCollect,
     onPinFinding,
-    onUnpinFinding,
-    onBack
+    onUnpinFinding
   } = props
   const [nameDraft, setNameDraft] = useState(entity.name)
   const [descDraft, setDescDraft] = useState(entity.description)
@@ -115,9 +113,6 @@ export function EntityPage(props: {
       <article className="entity-dossier entity-newspaper">
         <header className="entity-masthead">
           <div className="entity-masthead-nav">
-            <button type="button" className="ghost" onClick={onBack}>
-              ← Browser
-            </button>
             <div className="entity-masthead-actions">
               <button
                 type="button"

@@ -177,8 +177,11 @@ const api = {
     source: 'settings' | 'env' | null
     baseUrl: string | null
   }> => ipcRenderer.invoke('ai:status'),
-  browserSetVisible: (visible: boolean): Promise<{ visible: boolean }> =>
-    ipcRenderer.invoke('browser:set-visible', visible),
+  browserSetVisible: (
+    visible: boolean,
+    leftInset?: number
+  ): Promise<{ visible: boolean; leftInset: number }> =>
+    ipcRenderer.invoke('browser:set-visible', { visible, leftInset }),
   linksPreview: (payload: {
     url: string
     force?: boolean

@@ -2,9 +2,74 @@
 
 .app {
   display: grid;
-  grid-template-columns: var(--sidebar-width) 1fr;
+  grid-template-columns: var(--rail-width) var(--sidebar-width) 1fr;
   height: 100%;
   min-height: 0;
+}
+
+.app.mode-browser {
+  grid-template-columns: var(--rail-width) 1fr;
+}
+
+/* —— Slack-style icon rail —— */
+
+.nav-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  background: var(--rail-bg);
+  color: var(--rail-fg);
+  min-height: 0;
+  z-index: 3;
+  -webkit-app-region: drag;
+}
+
+.nav-rail-traffic {
+  height: 44px;
+  width: 100%;
+  flex-shrink: 0;
+}
+
+.nav-rail-items {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0 12px;
+  width: 100%;
+  -webkit-app-region: no-drag;
+}
+
+.nav-rail-btn {
+  width: 36px;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 0;
+  transition:
+    background 120ms ease,
+    color 120ms ease;
+}
+
+.nav-rail-btn:hover {
+  background: var(--rail-hover);
+  color: var(--rail-fg-active);
+}
+
+.nav-rail-btn.active {
+  background: var(--rail-active);
+  color: var(--rail-fg-active);
+}
+
+.nav-rail-btn:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.45);
+  outline-offset: 1px;
 }
 
 .browser-column {
@@ -131,7 +196,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 14px 12px 10px var(--traffic-pad);
+  padding: 14px 12px 10px;
   flex-shrink: 0;
   -webkit-app-region: drag;
   min-height: 48px;
@@ -362,6 +427,34 @@
 }
 
 /* —— Entity dossier (main pane) —— */
+
+.entity-empty {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 32px;
+  background: var(--bg);
+  color: var(--muted);
+  text-align: center;
+}
+
+.entity-empty strong {
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 560;
+  letter-spacing: -0.01em;
+}
+
+.entity-empty p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  max-width: 18rem;
+}
 
 .entity-page {
   flex: 1;
@@ -1080,7 +1173,7 @@ button.ghost:hover {
 .entity-masthead-nav {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 12px;
   flex-wrap: wrap;
 }

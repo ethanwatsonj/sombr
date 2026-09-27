@@ -5,6 +5,7 @@ import { Button, Input } from '@renderer/ui'
 
 export type BrowserChromeProps = {
   entityPageOpen: boolean
+  entityEmptyOpen: boolean
   designSystemOpen: boolean
   entityName: string | undefined
   busy: boolean
@@ -15,7 +16,6 @@ export type BrowserChromeProps = {
   reader: ReaderState
   onUrlDraft: (value: string) => void
   onSubmitUrl: (e: FormEvent) => void
-  onReturnToBrowser: () => void
   onRefreshProfile: () => void
   onToggleReader: () => void
   children?: ReactNode
@@ -24,6 +24,7 @@ export type BrowserChromeProps = {
 export function BrowserChrome(props: BrowserChromeProps): React.JSX.Element {
   const {
     entityPageOpen,
+    entityEmptyOpen,
     designSystemOpen,
     entityName,
     busy,
@@ -34,27 +35,33 @@ export function BrowserChrome(props: BrowserChromeProps): React.JSX.Element {
     reader,
     onUrlDraft,
     onSubmitUrl,
-    onReturnToBrowser,
     onRefreshProfile,
     onToggleReader,
     children
   } = props
 
-  const overlayOpen = entityPageOpen || designSystemOpen
+  const overlayOpen = entityPageOpen || entityEmptyOpen || designSystemOpen
 
   return (
     <section className="browser-column">
       <div className="chrome">
         {overlayOpen ? (
           <>
-            <Button variant="primary" onClick={onReturnToBrowser}>
-              Browser
-            </Button>
             <div
               className="chrome-entity-label"
-              title={designSystemOpen ? 'Design System' : entityName}
+              title={
+                designSystemOpen
+                  ? 'Design System'
+                  : entityPageOpen
+                    ? entityName
+                    : 'Entities'
+              }
             >
-              {designSystemOpen ? 'Design System' : entityName || 'Entity'}
+              {designSystemOpen
+                ? 'Design System'
+                : entityPageOpen
+                  ? entityName || 'Entity'
+                  : 'Entities'}
             </div>
             {entityPageOpen ? (
               <Button

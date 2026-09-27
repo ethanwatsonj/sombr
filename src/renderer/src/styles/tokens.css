@@ -87,8 +87,14 @@
   --radius-pill: 999px;
 
   /* Layout / chrome */
+  --rail-width: 52px;
   --sidebar-width: 240px;
   --chrome-height: 52px;
+  --rail-bg: #111111;
+  --rail-fg: #a3a3a3;
+  --rail-fg-active: #fafafa;
+  --rail-hover: rgba(255, 255, 255, 0.08);
+  --rail-active: rgba(255, 255, 255, 0.14);
   --control-height: 28px;
   --control-height-sm: 26px;
   --icon-button-size: 28px;
