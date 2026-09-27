@@ -24,10 +24,12 @@
   -webkit-app-region: drag;
 }
 
+/* Empty drag zone under traffic lights — icons start below this band */
 .nav-rail-traffic {
-  height: 44px;
+  height: var(--titlebar-height);
   width: 100%;
   flex-shrink: 0;
+  -webkit-app-region: drag;
 }
 
 .nav-rail-items {
@@ -52,6 +54,7 @@
   color: inherit;
   cursor: pointer;
   padding: 0;
+  -webkit-app-region: no-drag;
   transition:
     background 120ms ease,
     color 120ms ease;
@@ -82,13 +85,26 @@
 }
 
 .chrome {
-  height: 52px;
+  height: var(--titlebar-height);
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 8px 12px;
+  padding: 0 12px;
   background: var(--chrome);
+  border-bottom: 1px solid var(--border);
   flex-shrink: 0;
+  box-sizing: border-box;
+  /* Titlebar drag strip — interactive children opt out below */
+  -webkit-app-region: drag;
+}
+
+.chrome button,
+.chrome input,
+.chrome select,
+.chrome textarea,
+.chrome a,
+.chrome form,
+.chrome .chrome-entity-label {
   -webkit-app-region: no-drag;
 }
 
@@ -135,7 +151,7 @@
 
 .reader-pane {
   position: absolute;
-  inset: 52px 0 0 0;
+  inset: var(--titlebar-height) 0 0 0;
   overflow: auto;
   background: #fff;
   padding: 32px 48px 64px;
@@ -196,10 +212,13 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 14px 12px 10px;
+  height: var(--titlebar-height);
+  min-height: var(--titlebar-height);
+  padding: 0 12px;
   flex-shrink: 0;
+  box-sizing: border-box;
+  border-bottom: 1px solid var(--border);
   -webkit-app-region: drag;
-  min-height: 48px;
 }
 
 .entities-header h2 {

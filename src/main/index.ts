@@ -100,7 +100,9 @@ const DEFAULT_GEMINI_OPENAI_BASE =
 const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini'
 const DEFAULT_GEMINI_MODEL = 'gemini-2.0-flash'
 const ICON_RAIL_WIDTH = 52
-const CHROME_HEIGHT = 52
+/** Matches renderer `--titlebar-height` — BrowserView sits below the drag chrome. */
+const TITLEBAR_HEIGHT = 52
+const CHROME_HEIGHT = TITLEBAR_HEIGHT
 
 export interface LinkPreview {
   url: string
@@ -619,7 +621,8 @@ function createWindow(): void {
     title: 'Sombr',
     backgroundColor: '#fafafa',
     titleBarStyle: 'hiddenInset',
-    trafficLightPosition: { x: 14, y: 14 },
+    // Sit over the near-black icon rail; vertically centered in the 52px titlebar band.
+    trafficLightPosition: { x: 14, y: 18 },
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,

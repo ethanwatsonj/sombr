@@ -3,7 +3,7 @@ import type { ButtonHTMLAttributes } from 'react'
 import { cn } from '@renderer/lib/cn'
 
 const buttonVariants = cva(
-  'inline-flex items-center justify-center gap-1 rounded-md text-sm font-medium leading-[1.2] tracking-[-0.01em] cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-default',
+  'inline-flex items-center justify-center gap-1 rounded-md text-sm font-medium leading-[1.2] tracking-[-0.01em] cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-default [-webkit-app-region:no-drag]',
   {
     variants: {
       variant: {

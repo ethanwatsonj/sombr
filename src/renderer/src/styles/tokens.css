@@ -35,7 +35,6 @@
 
   /* Type */
   --font-sans:
-    'Albert Sans',
     'Plus Jakarta Sans',
     -apple-system,
     BlinkMacSystemFont,
@@ -86,10 +85,11 @@
   --radius-2xl: 12px;
   --radius-pill: 999px;
 
-  /* Layout / chrome */
+  /* Layout / chrome — Codex/Slack-style titlebar band */
   --rail-width: 52px;
   --sidebar-width: 240px;
-  --chrome-height: 52px;
+  --titlebar-height: 52px;
+  --chrome-height: var(--titlebar-height);
   --rail-bg: #111111;
   --rail-fg: #a3a3a3;
   --rail-fg-active: #fafafa;
@@ -98,7 +98,8 @@
   --control-height: 28px;
   --control-height-sm: 26px;
   --icon-button-size: 28px;
-  --traffic-pad: 72px;
+  /* Space below traffic lights before rail icons / content */
+  --traffic-pad: var(--titlebar-height);
   --dossier-max: 44rem;
 
   /* Legacy aliases used by feature CSS */
